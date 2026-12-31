@@ -1,8 +1,8 @@
 //! Not in the original: the player's account (Discord), one for the whole app and optional. The
 //! app holds it and drives it every frame ([`Account::tick`]), so a login begun on one screen ends
-//! on any other; the opening screen has its card, and the multiplayer screen reads it.
+//! on any other; the opening screen has it in its corner and in the profile, and the multiplayer screen reads it.
 
-use neofoot_i18n::{Args, Translator};
+use neofoot_i18n::Translator;
 use eframe::egui::{self, Color32, Rect, RichText, Stroke, pos2, vec2};
 
 use crate::notices::DISCORD_BLURPLE;
@@ -11,13 +11,11 @@ use crate::online::net::{self, DiscordPollReply, OfficialProfile, Pending};
 use crate::screens::controls::{self, Kind};
 use crate::screens::modkit::{GOLD, GREEN};
 use crate::screens::widgets;
-use crate::{glyphs, theme};
+use crate::{glyphs, motion, theme};
 
 /// How long the login in the browser is waited for, and how often it is asked about.
 const LOGIN_WAIT: f64 = 180.0;
 const LOGIN_POLL: f64 = 1.5;
-/// The width kept for the buttons of the card.
-const BUTTON_ROOM: f32 = 175.0;
 
 pub struct Account {
     pub identity: Identity,
@@ -96,7 +94,7 @@ impl Account {
     }
 
     /// The name stays: it is the rooms', with or without an account.
-    fn logout(&mut self) {
+    pub fn logout(&mut self) {
         self.identity.account = None;
         self.identity.save();
         self.profile = None;
@@ -181,21 +179,11 @@ impl Account {
     }
 
     /// The name on screen: the rooms', or the account's.
-    fn display_name(&self) -> &str {
+    pub fn display_name(&self) -> &str {
         match &self.identity.account {
             Some(account) if !self.named() => &account.handle,
             _ => self.identity.name.trim(),
         }
-    }
-
-    /// The profile in one line.
-    pub fn stats(&self, t: &Translator) -> String {
-        let Some(profile) = &self.profile else { return t.text("online-account-connected", None) };
-        let mut args = Args::new();
-        args.set("rooms", profile.active_rooms.len() as i64);
-        args.set("points", i64::from(profile.score));
-        args.set("titles", i64::from(profile.titles));
-        t.text("online-account-stats", Some(&args))
     }
 
     pub fn avatar(&self, ui: &mut egui::Ui, size: f32) {
@@ -212,56 +200,54 @@ impl Account {
         ui.label(RichText::new(t.text("online-account-waiting", None)).font(theme::bold(12.0)).color(GOLD));
     }
 
-    /// The card of the opening screen: the login, which is optional, or who is logged in.
-    pub fn card(&mut self, ui: &mut egui::Ui, t: &Translator) {
-        egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, if self.identity.account.is_some() { theme::BORDER } else { DISCORD_BLURPLE.gamma_multiply(0.45) }))
-            .corner_radius(12)
-            .inner_margin(egui::Margin::symmetric(16, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let logged = self.identity.account.is_some();
-                let (title, detail) = if logged {
-                    (self.display_name().to_owned(), self.stats(t))
-                } else if self.waiting() {
-                    (t.text("online-account-waiting", None), t.text("online-account-waiting-detail", None))
-                } else {
-                    let detail = if net::relay_url().is_some() { "online-account-login-detail" } else { "online-account-no-server" };
-                    (t.text("online-account-login-title", None), t.text(detail, None))
-                };
-                // as tall as the text beside the icon and the widest of the buttons
-                let room = (ui.available_width() - 44.0 - 24.0 - BUTTON_ROOM).max(80.0);
-                let lines = ui.painter().layout(detail.clone(), theme::regular(12.0), theme::MUTED, room).size().y;
-                let block = 21.0 + lines;
-                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), block.max(44.0)), egui::Sense::hover());
-                let icon = Rect::from_center_size(pos2(row.left() + 22.0, row.center().y), vec2(44.0, 44.0));
-                if logged {
-                    paint_avatar(ui, icon, self.avatar_texture.as_ref(), &title, true);
-                } else {
-                    ui.painter().circle_filled(icon.center(), 22.0, DISCORD_BLURPLE.gamma_multiply(0.22));
-                    widgets::paint_icon(ui.painter(), icon.shrink(11.0), glyphs::DISCORD, Color32::from_rgb(0xa5, 0xad, 0xff));
-                }
-                // from the right: the buttons, and the text takes the rest
-                let right = &mut ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                if logged {
-                    if controls::compact_button(right, &t.text("online-hub-logout", None), Kind::Secondary, true).clicked() {
-                        self.logout();
-                    }
-                } else if self.waiting() {
-                    if controls::compact_button(right, &t.text("dialog-cancel", None), Kind::Secondary, true).clicked() {
-                        self.cancel_login();
-                    }
-                } else if net::relay_url().is_some() && discord_cta_button(right, &t.text("online-hub-login-discord", None)).clicked() {
-                    self.start_login(right.ctx());
-                }
-                let text = Rect::from_min_max(pos2(icon.right() + 12.0, row.top()), pos2(right.min_rect().left() - 12.0, row.bottom()));
-                let text = &mut ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::top_down(egui::Align::Min)));
-                text.spacing_mut().item_spacing.y = 3.0;
-                text.add_space(((row.height() - block) / 2.0).max(0.0));
-                text.add(egui::Label::new(RichText::new(title).font(theme::bold(15.0)).color(theme::TEXT)).truncate());
-                text.add(egui::Label::new(RichText::new(detail).font(theme::regular(12.0)).color(theme::MUTED)).wrap());
-            });
+    /// The account at the top right corner of the opening screen, laid out from the right: the
+    /// login, or who is logged in. True when the player asked for the profile.
+    pub fn corner(&mut self, ui: &mut egui::Ui, t: &Translator) -> bool {
+        if self.identity.account.is_some() {
+            return self.chip(ui).on_hover_text(t.text("profile-title", None)).clicked();
+        }
+        if self.waiting() {
+            self.waiting_controls(ui, t);
+        } else {
+            self.login_button(ui, t);
+        }
+        false
+    }
+
+    /// The button of the login, or why there is none.
+    fn login_button(&mut self, ui: &mut egui::Ui, t: &Translator) {
+        if net::relay_url().is_none() {
+            ui.label(RichText::new(t.text("online-account-no-server", None)).font(theme::regular(12.0)).color(theme::MUTED));
+        } else if discord_cta_button(ui, &t.text("online-hub-login-discord", None)).on_hover_text(t.text("online-account-login-detail", None)).clicked() {
+            self.start_login(ui.ctx());
+        }
+    }
+
+    /// The picture and the name, to click.
+    fn chip(&self, ui: &mut egui::Ui) -> egui::Response {
+        let name = ui.painter().layout_no_wrap(self.display_name().to_owned(), theme::bold(14.0), theme::TEXT);
+        let (rect, response) = ui.allocate_exact_size(vec2(name.size().x + 66.0, 46.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, self.display_name()));
+        let hover = motion::toward(ui.ctx(), response.id, response.hovered(), motion::HOVER);
+        ui.painter().rect_filled(rect, 23.0, theme::HOVER.gamma_multiply(hover));
+        let picture = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(36.0, 36.0));
+        paint_avatar(ui, picture, self.avatar_texture.as_ref(), self.display_name(), true);
+        ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - name.size().y / 2.0), name, theme::TEXT);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    /// The field of the name shown in the rooms.
+    pub fn name_field(&mut self, ui: &mut egui::Ui, t: &Translator) {
+        let edit = egui::TextEdit::singleline(&mut self.identity.name)
+            .desired_width(190.0)
+            .char_limit(24)
+            .font(theme::regular(13.0))
+            .margin(vec2(10.0, 6.0))
+            .hint_text(t.text("online-your-name-hint", None));
+        let response = ui.add(edit);
+        if response.lost_focus() || response.changed() {
+            self.identity.save();
+        }
     }
 }
 

@@ -66,6 +66,8 @@ pub mod start;
 pub mod support;
 pub mod account;
 pub mod news;
+pub mod profile;
+pub mod ranking;
 pub mod team_of_round;
 pub mod teams;
 pub mod training;

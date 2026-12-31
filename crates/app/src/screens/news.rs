@@ -5,12 +5,11 @@ use neofoot_i18n::{Translator, args};
 use eframe::egui::{self, Align2, RichText, Stroke, pos2, vec2};
 
 use crate::notices::{self, parse_version};
-use crate::screens::{controls, widgets};
-use crate::{format, glyphs, motion, theme};
+use crate::screens::controls;
+use crate::{format, motion, theme};
 
 /// The versions listed; the window of the updates has them all.
 const VERSIONS: usize = 8;
-const HEADER_HEIGHT: f32 = 48.0;
 
 /// A version in the news.
 #[derive(Clone)]
@@ -44,112 +43,79 @@ impl News {
         }
     }
 
-    /// The panel, `height` tall with its own scroll, or as tall as its text. True when all the
-    /// versions were asked for.
-    pub fn show(&mut self, ui: &mut egui::Ui, t: &Translator, height: Option<f32>) -> bool {
+    /// The announcements and the versions, as wide as the room. True when all the versions were
+    /// asked for.
+    pub fn show(&mut self, ui: &mut egui::Ui, t: &Translator) -> bool {
         self.load(ui.ctx());
-        let mut all = false;
-        egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(12).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), egui::Sense::hover());
-            let icon = egui::Rect::from_center_size(pos2(header.left() + 26.0, header.center().y), vec2(18.0, 18.0));
-            widgets::paint_icon(ui.painter(), icon, glyphs::MEGAPHONE, theme::ACCENT);
-            ui.painter().text(pos2(icon.right() + 9.0, header.center().y), Align2::LEFT_CENTER, t.text("news-title", None), theme::bold(16.0), theme::TEXT);
-            ui.painter().hline(header.x_range(), header.bottom(), Stroke::new(1.0, theme::BORDER));
-            let right = egui::UiBuilder::new().max_rect(header.shrink2(vec2(12.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center));
-            all = controls::compact_button(&mut ui.new_child(right), &t.text("news-all", None), controls::Kind::Secondary, true).clicked();
-            match height {
-                Some(height) => {
-                    let body = vec2(ui.available_width(), height - HEADER_HEIGHT - 2.0);
-                    ui.allocate_ui(body, |ui| {
-                        egui::ScrollArea::vertical().id_salt("news").auto_shrink([false, false]).max_height(body.y).show(ui, |ui| self.body(ui, t));
-                    });
-                }
-                None => self.body(ui, t),
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for notice in &notices::news() {
+            announcement(ui, t, notice);
+            ui.add_space(12.0);
+        }
+        if self.entries.is_empty() {
+            let key = if source::loading() { "news-loading" } else { "news-unavailable" };
+            ui.add_space(8.0);
+            ui.label(RichText::new(t.text(key, None)).font(theme::regular(14.0)).color(theme::MUTED));
+        }
+        for i in 0..self.entries.len() {
+            let open = self.open == Some(i);
+            if version_row(ui, t, &self.entries[i], open, i == 0).clicked() {
+                self.open = if open { None } else { Some(i) };
             }
-        });
-        all
-    }
-
-    fn body(&mut self, ui: &mut egui::Ui, t: &Translator) {
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            for (i, notice) in notices::news().iter().enumerate() {
-                if i > 0 {
-                    ui.add_space(8.0);
-                }
-                announcement(ui, t, notice);
+            if open {
+                ui.add_space(10.0);
+                self.entries[i].notes.columns(ui);
+                ui.add_space(22.0);
             }
-            if ui.min_rect().height() > 1.0 {
-                ui.add_space(14.0);
-            }
-            if self.entries.is_empty() {
-                let key = if source::loading() { "news-loading" } else { "news-unavailable" };
-                ui.label(RichText::new(t.text(key, None)).font(theme::regular(13.0)).color(theme::MUTED));
-            }
-            for i in 0..self.entries.len() {
-                if i > 0 {
-                    ui.add_space(6.0);
-                }
-                let open = self.open == Some(i);
-                if version_row(ui, t, &self.entries[i], open, i == 0).clicked() {
-                    self.open = if open { None } else { Some(i) };
-                }
-                if open {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 10 }).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.entries[i].notes.items(ui);
-                    });
-                }
-            }
-        });
+            ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, theme::BORDER.gamma_multiply(0.7)));
+        }
+        ui.add_space(16.0);
+        controls::compact_button(ui, &t.text("news-all", None), controls::Kind::Secondary, true).clicked()
     }
 }
 
 /// An announcement of the project, with its link.
 fn announcement(ui: &mut egui::Ui, t: &Translator, notice: &notices::Notice) {
     let color = notice.kind.color();
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.12))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.45)))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(14, 12))
+    let frame = egui::Frame::new().fill(color.gamma_multiply(0.12)).corner_radius(8).inner_margin(egui::Margin { left: 20, right: 16, top: 14, bottom: 14 });
+    let rect = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.add(egui::Label::new(RichText::new(notice.title.resolve(t)).font(theme::bold(14.0)).color(theme::TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(notice.title.resolve(t)).font(theme::bold(16.0)).color(theme::TEXT)).wrap());
             if let Some(body) = &notice.body {
-                ui.add(egui::Label::new(RichText::new(body.resolve(t)).font(theme::regular(13.0)).color(theme::MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new(body.resolve(t)).font(theme::regular(13.5)).color(theme::MUTED)).wrap());
             }
             if let Some((label, notices::Action::Url(url))) = &notice.action {
                 ui.add_space(4.0);
-                if ui.link(RichText::new(label.resolve(t)).font(theme::bold(13.0))).clicked() {
+                if ui.link(RichText::new(label.resolve(t)).font(theme::bold(13.0)).color(theme::TEXT_BLUE)).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
             }
-        });
+        })
+        .response
+        .rect;
+    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 2.0, color);
 }
 
 /// A version to open or close: its number, title and date.
 fn version_row(ui: &mut egui::Ui, t: &Translator, entry: &Entry, open: bool, newest: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, &entry.version));
     let hover = motion::toward(ui.ctx(), response.id, response.hovered(), motion::HOVER);
     let p = ui.painter();
-    p.rect_filled(rect, 8.0, motion::mix(theme::CARD, theme::HOVER, hover));
-    let color = if newest { theme::ACCENT } else { theme::MUTED };
-    let number = p.layout_no_wrap(entry.version.clone(), theme::bold(12.0), if newest { theme::TEXT } else { theme::MUTED });
-    let pill = egui::Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 11.0), vec2(number.size().x + 16.0, 22.0));
-    p.rect_filled(pill, 6.0, color.gamma_multiply(if newest { 0.45 } else { 0.18 }));
+    let ink = motion::mix(if open { theme::TEXT } else { theme::MUTED }, theme::TEXT, hover);
+    let number = p.layout_no_wrap(entry.version.clone(), theme::bold(13.0), theme::TEXT);
+    let pill = egui::Rect::from_min_size(pos2(rect.left(), rect.center().y - 12.0), vec2(number.size().x + 18.0, 24.0));
+    p.rect_filled(pill, 6.0, if newest { theme::ACCENT } else { theme::CARD });
     p.galley(pill.center() - number.size() / 2.0, number, theme::TEXT);
     let date = if entry.date.is_empty() { String::new() } else { format::iso_date_medium(t, &entry.date) };
-    let date = p.text(pos2(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, date, theme::regular(12.0), theme::MUTED);
+    let date = p.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, date, theme::regular(13.0), theme::MUTED);
     let title = if entry.notes.title.is_empty() { t.text("changes-version", Some(&args([("version", entry.version.clone())]))) } else { entry.notes.title.clone() };
-    let mut job = egui::text::LayoutJob::simple_singleline(title, theme::bold(13.5), theme::TEXT);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((date.left() - pill.right() - 24.0).max(0.0));
+    let mut job = egui::text::LayoutJob::simple_singleline(title, theme::bold(if open { 17.0 } else { 14.0 }), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((date.left() - pill.right() - 28.0).max(0.0));
     let title = p.layout_job(job);
-    p.galley(pos2(pill.right() + 12.0, rect.center().y - title.size().y / 2.0), title, theme::TEXT);
+    p.galley(pos2(pill.right() + 14.0, rect.center().y - title.size().y / 2.0), title, ink);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -263,6 +229,30 @@ impl Notes {
             })
             .collect();
         Notes { title: capitalized(without_version(&title)), items }
+    }
+
+    /// The items in as many columns as the width takes, each in the shortest one so far.
+    fn columns(&self, ui: &mut egui::Ui) {
+        const GAP: f32 = 36.0;
+        let count = ((ui.available_width() + GAP) / (360.0 + GAP)).floor().clamp(1.0, 4.0) as usize;
+        let width = (ui.available_width() - GAP * (count as f32 - 1.0)) / count as f32;
+        let origin = ui.cursor().min;
+        let mut heights = vec![0.0_f32; count];
+        for (topic, text) in &self.items {
+            let column = (0..count).fold(0, |best, i| if heights[i] < heights[best] { i } else { best });
+            for (part, font, color) in [(topic, theme::bold(14.0), theme::TEXT), (text, theme::regular(13.5), theme::MUTED)] {
+                if part.is_empty() {
+                    continue;
+                }
+                let galley = ui.painter().layout(part.clone(), font, color, width);
+                let at = origin + vec2(column as f32 * (width + GAP), heights[column]);
+                heights[column] += galley.size().y + 3.0;
+                ui.painter().galley(at, galley, color);
+            }
+            heights[column] += 15.0;
+        }
+        let height = heights.iter().fold(0.0_f32, |a, &b| a.max(b));
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     }
 
     /// The items one under the other, a line between them.

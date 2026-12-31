@@ -59,7 +59,7 @@ impl App {
 
     /// The start screen, or with `BF_OPEN` a career at once (`BF_TAB` opens a dialog).
     pub fn new(t: Translator, files: GameFiles) -> Self {
-        let mut state = State::Opening(OpeningScreen::new());
+        let mut state = State::Opening(Box::new(OpeningScreen::new()));
         if let Some(code) = crate::screens::multiplayer::url_room() {
             state = State::Multiplayer(Box::new(crate::screens::multiplayer::MultiplayerScreen::with_code(&code)));
         }
@@ -74,8 +74,10 @@ impl App {
             Ok("editor") => state = State::Editor(Box::new(EditorScreen::new(&files))),
             Ok("support") => state = State::Support(SupportScreen::new()),
             Ok("multiplayer") => state = State::Multiplayer(Box::default()),
+            Ok("ranking") => state = State::Opening(Box::new(OpeningScreen::on(screens::opening::View::Ranking))),
+            Ok("profile") => state = State::Opening(Box::new(OpeningScreen::on(screens::opening::View::Profile))),
             #[cfg(not(target_arch = "wasm32"))]
-            Ok("updates") => state = State::Opening(OpeningScreen::with_updates_open()),
+            Ok("updates") => state = State::Opening(Box::new(OpeningScreen::with_updates_open())),
             _ => {}
         }
         if let Some(path) = std::env::var_os("BF_OPEN").map(std::path::PathBuf::from) {
@@ -324,7 +326,7 @@ fn fit_to_window(ctx: &egui::Context) {
 }
 
 pub enum State {
-    Opening(OpeningScreen),
+    Opening(Box<OpeningScreen>),
     NewGame(NewGameScreen),
     SavedGame(StartScreen),
     Patches(PatchesScreen),
@@ -346,6 +348,8 @@ pub enum Navigation {
     EditorStateLeague(String),
     Support,
     Multiplayer,
+    /// The online rooms the player is in.
+    MyRooms,
     /// The new game flow for a career played online.
     NewOnlineGame,
     /// A career just made, to open as a room.
@@ -441,7 +445,7 @@ impl App {
         }
         match navigation {
             Navigation::Stay => {}
-            Navigation::Opening => self.state = State::Opening(OpeningScreen::new()),
+            Navigation::Opening => self.state = State::Opening(Box::new(OpeningScreen::new())),
             Navigation::NewGame => self.state = State::NewGame(NewGameScreen::new(&self.files)),
             Navigation::SavedGame => self.state = State::SavedGame(StartScreen::new(&self.files)),
             Navigation::Patches => self.state = State::Patches(PatchesScreen::new()),
@@ -454,6 +458,7 @@ impl App {
             }
             Navigation::Support => self.state = State::Support(SupportScreen::new()),
             Navigation::Multiplayer => self.state = State::Multiplayer(Box::default()),
+            Navigation::MyRooms => self.state = State::Multiplayer(Box::new(crate::screens::multiplayer::MultiplayerScreen::on_my_rooms())),
             Navigation::NewOnlineGame => {
                 let mut screen = NewGameScreen::new(&self.files);
                 screen.online = true;
@@ -462,7 +467,7 @@ impl App {
             Navigation::HostCareer(career) => self.state = State::Multiplayer(Box::new(crate::screens::multiplayer::MultiplayerScreen::host(career))),
             Navigation::OpenOnline(career, online) => self.state = State::Career(Box::new(CareerScreen::online(*career, *online))),
             Navigation::OpenCareer(career) => self.state = State::Career(Box::new(CareerScreen::new(career))),
-            Navigation::CloseCareer => self.state = State::Opening(OpeningScreen::new()),
+            Navigation::CloseCareer => self.state = State::Opening(Box::new(OpeningScreen::new())),
             Navigation::Exit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }

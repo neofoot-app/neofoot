@@ -1,5 +1,5 @@
-//! "Multijogador" (`docs/online.md`): Modern Multiplayer v2 Hub with 4 tabs (Salas Oficiais
-//! Liga da Semana, Salas Privadas, Minhas Salas, Ranking Oficial), and a 4-step configurable room creator (supports up to 20 coaches,
+//! "Multijogador" (`docs/online.md`): Modern Multiplayer v2 Hub with 3 tabs (Salas Oficiais
+//! Liga da Semana, Salas Privadas, Minhas Salas), and a 4-step configurable room creator (supports up to 20 coaches,
 //! season limits, world vs playable club filters, random draw and create-your-own-club).
 
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ use crate::format;
 use crate::game_files::GameFiles;
 use crate::glyphs;
 use crate::layout::{self, Layout};
-use crate::online::net::{self, Connection, LeaderboardRow, Listing, OfficialCatalog, Pending};
+use crate::online::net::{self, Connection, Listing, OfficialCatalog, Pending};
 use crate::online::{Happening, Online, unix_now};
 use crate::screens::account::{Account, discord_cta_button};
 use crate::screens::controls::{self, Kind};
@@ -32,7 +32,6 @@ enum HubTab {
     Official,
     Private,
     Mine,
-    Ranking,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,9 +82,6 @@ pub struct MultiplayerScreen {
     catalog_pending: Option<Pending<OfficialCatalog>>,
     catalog: Option<OfficialCatalog>,
     catalog_loaded: bool,
-    ranking_pending: Option<Pending<Vec<LeaderboardRow>>>,
-    ranking: Vec<LeaderboardRow>,
-    ranking_loaded: bool,
     /// Public private rooms
     rooms: Option<Pending<Vec<Listing>>>,
     listings: Vec<Listing>,
@@ -154,9 +150,6 @@ impl MultiplayerScreen {
             catalog_pending: None,
             catalog: None,
             catalog_loaded: false,
-            ranking_pending: None,
-            ranking: Vec::new(),
-            ranking_loaded: false,
             rooms: None,
             listings: Vec::new(),
             public_loaded: false,
@@ -191,6 +184,13 @@ impl MultiplayerScreen {
         let mut screen = MultiplayerScreen::new();
         screen.tab = HubTab::Private;
         screen.code = code.to_uppercase();
+        screen
+    }
+
+    /// On the rooms the player is in.
+    pub fn on_my_rooms() -> Self {
+        let mut screen = MultiplayerScreen::new();
+        screen.tab = HubTab::Mine;
         screen
     }
 
@@ -230,14 +230,6 @@ impl MultiplayerScreen {
             self.catalog_pending = None;
             if let Ok(cat) = result {
                 self.catalog = Some(cat);
-            }
-        }
-        if let Some(pending) = &self.ranking_pending
-            && let Some(result) = net::take(pending)
-        {
-            self.ranking_pending = None;
-            if let Ok(rows) = result {
-                self.ranking = rows;
             }
         }
     }
@@ -399,20 +391,17 @@ impl MultiplayerScreen {
                 t.text("online-hub-official", None),
                 t.text("online-hub-private", None),
                 t.text("online-hub-mine", None),
-                t.text("online-hub-ranking", None),
             ];
             let active = match self.tab {
                 HubTab::Official => 0,
                 HubTab::Private => 1,
                 HubTab::Mine => 2,
-                HubTab::Ranking => 3,
             };
             if let Some(picked) = controls::segmented(ui, &tab_labels, active) {
                 self.tab = match picked {
                     0 => HubTab::Official,
                     1 => HubTab::Private,
-                    2 => HubTab::Mine,
-                    _ => HubTab::Ranking,
+                    _ => HubTab::Mine,
                 };
                 self.error = None;
             }
@@ -422,7 +411,6 @@ impl MultiplayerScreen {
                 HubTab::Official => self.official_tab(account, ui, t, &ctx, files, modern),
                 HubTab::Private => self.private_tab(account, ui, t, &ctx, files, &mut navigation),
                 HubTab::Mine => self.mine_tab(account, ui, t, &ctx, files),
-                HubTab::Ranking => self.ranking_tab(account, ui, t, &ctx),
             }
             ui.add_space(28.0);
         });
@@ -451,21 +439,12 @@ impl MultiplayerScreen {
                     account.avatar(ui, 40.0);
                     ui.add_space(10.0);
                     ui.label(RichText::new(t.text("online-your-name", None)).font(theme::bold(13.0)).color(theme::MUTED));
-                    let edit = egui::TextEdit::singleline(&mut account.identity.name)
-                        .desired_width(190.0)
-                        .char_limit(24)
-                        .font(theme::regular(13.0))
-                        .margin(vec2(10.0, 6.0))
-                        .hint_text(t.text("online-your-name-hint", None));
-                    let response = ui.add(edit);
-                    if response.lost_focus() || response.changed() {
-                        account.identity.save();
-                    }
+                    account.name_field(ui, t);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if account.waiting() {
                             account.waiting_controls(ui, t);
                         } else if account.identity.account.is_some() {
-                            ui.label(RichText::new(account.stats(t)).font(theme::regular(11.5)).color(theme::MUTED));
+                            ui.label(RichText::new(t.text("online-account-connected", None)).font(theme::regular(11.5)).color(theme::MUTED));
                         }
                     });
                 });
@@ -681,83 +660,6 @@ impl MultiplayerScreen {
             ui.add_space(12.0);
         }
         self.room_copies(account, ui, t, ctx, files);
-    }
-
-    /// Tab 4: Ranking Oficial + Sala de Troféus.
-    fn ranking_tab(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
-        if !self.ranking_loaded && !self.auto {
-            self.ranking_loaded = true;
-            self.ranking_pending = net::official_ranking(ctx);
-        }
-        menu::panel().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            menu::panel_title(ui, &t.text("online-hub-ranking", None), |ui| {
-                if icon_compact_button(ui, glyphs::REFRESH, &t.text("online-refresh", None), self.ranking_pending.is_none()).clicked() {
-                    self.ranking_pending = net::official_ranking(ctx);
-                }
-            });
-            ui.label(RichText::new("Pontuação ponderada pela expectativa do clube: vencer com time menor vale mais pontos.").font(theme::regular(12.0)).color(theme::MUTED));
-            ui.add_space(8.0);
-            if self.ranking.is_empty() {
-                ui.label(RichText::new("O ranking oficial será preenchido assim que as primeiras Salas Oficiais concluírem suas temporadas.").font(theme::regular(12.5)).color(theme::MUTED));
-            } else {
-                egui::ScrollArea::vertical().id_salt("official-ranking-list").max_height(320.0).show(ui, |ui| {
-                    for row in &self.ranking {
-                        card_frame().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let rank_color = match row.rank {
-                                    1 => GOLD,
-                                    2 => Color32::from_rgb(200, 208, 220),
-                                    3 => Color32::from_rgb(205, 138, 82),
-                                    _ => theme::MUTED,
-                                };
-                                ui.label(RichText::new(format!("#{}", row.rank)).font(theme::bold(14.0)).color(rank_color));
-                                ui.add_space(8.0);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&row.handle).font(theme::bold(13.5)).color(theme::TEXT));
-                                    ui.label(
-                                        RichText::new(format!("{} · {} títulos · {} salas", row.best_club, row.titles, row.rooms_played))
-                                            .font(theme::regular(11.5))
-                                            .color(theme::MUTED),
-                                    );
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    pill(ui, &format!("{} pts", row.score), GOLD);
-                                });
-                            });
-                        });
-                        ui.add_space(5.0);
-                    }
-                });
-            }
-        });
-
-        if let Some(prof) = &account.profile
-            && !prof.trophies.is_empty()
-        {
-            ui.add_space(12.0);
-            menu::panel().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                menu::panel_title(ui, "Sua sala de troféus", |ui| {
-                    pill(ui, &format!("{} títulos", prof.titles), GOLD);
-                });
-                for tr in &prof.trophies {
-                    card_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            pill(ui, &format!("#{}", tr.position), if tr.position == 1 { GOLD } else { theme::ACCENT });
-                            ui.label(RichText::new(format!("{} · {}", tr.league_name, tr.club_name)).font(theme::bold(13.0)));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(format!("+{} pts", tr.score)).font(theme::bold(12.5)).color(GREEN));
-                            });
-                        });
-                    });
-                    ui.add_space(4.0);
-                }
-            });
-        }
-        ui.add_space(14.0);
-        official_rules_guide(ui);
     }
 
     fn build_rules(&self) -> RoomRules {
@@ -1388,7 +1290,7 @@ impl MultiplayerScreen {
     }
 }
 
-fn official_rules_guide(ui: &mut egui::Ui) {
+pub(super) fn official_rules_guide(ui: &mut egui::Ui) {
     egui::Frame::new()
         .fill(theme::PANEL)
         .stroke(Stroke::new(1.0, theme::BORDER))

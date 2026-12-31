@@ -29,9 +29,7 @@ pub enum Glyph {
 }
 
 const LOGO: Picture = ("bytes://opening/logo.png", include_bytes!("../../assets/opening/logo.png"));
-pub const BRAND_HEIGHT: f32 = 76.0;
-pub const ROW_HEIGHT: f32 = 64.0;
-pub const TILE_HEIGHT: f32 = 48.0;
+pub const BRAND_HEIGHT: f32 = 60.0;
 
 /// Fills the screen with the backdrop and runs `add_contents` in a centered column `width` wide.
 pub fn page<R>(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -60,7 +58,7 @@ pub fn page<R>(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egu
 }
 
 /// A soft vertical gradient with a faint glow of the accent at the top.
-fn backdrop(p: &Painter, rect: Rect) {
+pub fn backdrop(p: &Painter, rect: Rect) {
     let top = Color32::from_rgb(0x15, 0x20, 0x37);
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.left_top(), top);
@@ -87,9 +85,9 @@ pub fn brand_row(ui: &mut egui::Ui, t: &Translator, subtitle: &str) {
         p.circle_filled(mark.center(), 28.0, theme::ACCENT.gamma_multiply(0.18));
         glyph(p, mark.shrink(16.0), Glyph::Ball, theme::TEXT);
     }
-    let x = mark.right() + 16.0;
-    one_line(p, pos2(x, rect.center().y - 10.0), &t.text("app-title", None), theme::bold(34.0), theme::TEXT, rect.right() - x);
-    one_line(p, pos2(x, rect.center().y + 21.0), subtitle, theme::regular(14.0), theme::MUTED, rect.right() - x);
+    let x = mark.right() + 10.0;
+    one_line(p, pos2(x, rect.center().y - 10.0), &t.text("app-title", None), theme::bold(28.0), theme::TEXT, rect.right() - x);
+    one_line(p, pos2(x, rect.center().y + 17.0), subtitle, theme::regular(12.5), theme::MUTED, rect.right() - x);
 }
 
 /// A section title over a group of rows.
@@ -101,12 +99,7 @@ pub fn section(ui: &mut egui::Ui, text: &str) {
 
 /// A large row to click: icon, title and a line of detail. `primary` paints it in the accent.
 pub fn row(ui: &mut egui::Ui, glyph_kind: Glyph, title: &str, detail: &str, primary: bool, enabled: bool) -> egui::Response {
-    let height = if detail.is_empty() { 52.0 } else { ROW_HEIGHT };
-    row_sized(ui, height, glyph_kind, title, detail, primary, enabled)
-}
-
-/// [`row`] with its height given.
-pub fn row_sized(ui: &mut egui::Ui, height: f32, glyph_kind: Glyph, title: &str, detail: &str, primary: bool, enabled: bool) -> egui::Response {
+    let height = if detail.is_empty() { 52.0 } else { 64.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let hover = ui.ctx().animate_bool_with_time(response.id, enabled && response.hovered(), 0.12);
     let (base, lit) = if primary { (theme::ACCENT, Color32::from_rgb(0x52, 0x93, 0xf8)) } else { (theme::CARD, theme::CARD_HOVER) };
@@ -136,22 +129,37 @@ pub fn row_sized(ui: &mut egui::Ui, height: f32, glyph_kind: Glyph, title: &str,
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
-/// A smaller row for what is used less: icon and title, what it is for on hover.
-pub fn tile(ui: &mut egui::Ui, size: egui::Vec2, glyph_kind: Glyph, title: &str, detail: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+/// The icon of an entry of the side menu: one of this file, or one of `glyphs`.
+#[derive(Clone, Copy)]
+pub enum SideIcon {
+    Menu(Glyph),
+    Icon(&'static str),
+}
+
+/// An entry of the side menu, `height` tall; `active` is the one on screen.
+pub fn side_row(ui: &mut egui::Ui, height: f32, icon: SideIcon, title: &str, tip: &str, active: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, title));
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
     let p = ui.painter();
-    p.rect_filled(rect, 10.0, lerp(theme::PANEL, theme::CARD_HOVER, hover));
-    p.rect_stroke(rect, 10.0, Stroke::new(1.0, lerp(theme::BORDER, theme::GRID, hover)), egui::StrokeKind::Inside);
-    let badge = Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(24.0, 24.0));
-    if !modern_picture(p, badge, picture(glyph_kind), true) {
-        glyph(p, badge.shrink(4.0), glyph_kind, theme::TEXT);
+    p.rect_filled(rect, 0.0, theme::CARD_HOVER.gamma_multiply(hover * 0.8));
+    if active {
+        p.rect_filled(rect, 0.0, theme::CARD_HOVER.gamma_multiply(0.7));
+        p.rect_filled(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 0.0, theme::ACCENT);
     }
-    let x = badge.right() + 11.0;
-    one_line(p, pos2(x, rect.center().y), title, theme::bold(13.5), theme::TEXT, rect.right() - 10.0 - x);
+    let badge = Rect::from_center_size(pos2(rect.left() + 36.0, rect.center().y), vec2(26.0, 26.0));
+    match icon {
+        SideIcon::Menu(kind) => {
+            if !modern_picture(p, badge, picture(kind), true) {
+                glyph(p, badge.shrink(4.0), kind, theme::TEXT);
+            }
+        }
+        SideIcon::Icon(glyph) => crate::screens::widgets::paint_icon(p, badge.shrink(1.0), glyph, theme::TEXT),
+    }
+    let x = badge.right() + 14.0;
+    one_line(p, pos2(x, rect.center().y), title, theme::bold(14.5), theme::TEXT, rect.right() - 12.0 - x);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if detail.is_empty() { response } else { response.on_hover_text(detail) }
+    if tip.is_empty() { response } else { response.on_hover_text(tip) }
 }
 
 /// Going back, at the top left.

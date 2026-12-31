@@ -149,7 +149,6 @@ online-finished-podium = Ver pódio final
 online-hub-official = Salas Oficiais
 online-hub-private = Comunidade
 online-hub-mine = Minhas Salas
-online-hub-ranking = Ranking Oficial
 online-hub-weekly-badge = LIGA DA SEMANA
 online-hub-daily-title = Liga Semanal
 online-hub-daily-desc = Vai de segunda a domingo (rodadas das 10h às 23h BRT). Escale quando puder e feche o jogo: a rodada roda sozinha no horário.
@@ -228,16 +227,41 @@ online-leave-tip = Sua cópia fica salva e você pode voltar pela tela Multijoga
 online-receiving = Recebendo a carreira: { $have } de { $total } MB
 
 # The account (optional), on the opening screen
-online-account-login-title = Entre na sua conta
 online-account-login-detail = É opcional: libera as Salas Oficiais e o ranking. Ao entrar, você também passa a fazer parte do servidor do NeoFoot no Discord.
 online-account-no-server = Esta versão foi compilada sem o endereço do servidor online.
 online-account-waiting = Conclua o login no navegador
-online-account-waiting-detail = Abrimos a página do Discord. Quando você terminar lá, o jogo reconhece sozinho.
 online-account-connected = Conta conectada
-online-account-stats = { $rooms } de 4 salas ativas · { $points ->
-    [one] { $points } ponto
-   *[other] { $points } pontos
-} · { $titles ->
-    [one] { $titles } título
-   *[other] { $titles } títulos
+
+# The profile, beside the menu of the opening screen
+profile-title = Perfil
+profile-no-name = Técnico sem nome
+profile-no-account = Jogando sem conta
+profile-discord = Conectado com o Discord como { $handle }
+profile-account = Conta
+profile-rooms = Salas oficiais em andamento
+profile-rooms-none = Você não está em nenhuma sala oficial agora.
+profile-rooms-unknown = Não foi possível ver suas salas agora.
+profile-open-rooms = Abrir minhas salas
+
+# The ranking of the official rooms
+ranking-title = Ranking
+ranking-detail = Pontos somados nas temporadas das Salas Oficiais. Vencer com um time menor vale mais.
+ranking-loading = Buscando o ranking...
+ranking-failed = Não foi possível buscar o ranking. Confira sua conexão e tente de novo.
+ranking-empty = Ninguém pontuou ainda. O ranking começa quando a primeira Sala Oficial terminar uma temporada.
+ranking-mine = Suas temporadas
+ranking-points = { $count ->
+    [0] 0 pontos
+    [one] { $count } ponto
+   *[other] { $count } pontos
+}
+ranking-titles = { $count ->
+    [0] 0 títulos
+    [one] { $count } título
+   *[other] { $count } títulos
+}
+ranking-seasons = { $count ->
+    [0] 0 temporadas
+    [one] { $count } temporada
+   *[other] { $count } temporadas
 }

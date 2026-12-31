@@ -23,6 +23,7 @@ use crate::screens::account::{Account, discord_cta_button};
 use crate::screens::controls::{self, Kind};
 use crate::screens::crest_volume;
 use crate::screens::menu;
+use crate::screens::side_menu;
 use crate::screens::modkit::{GOLD, GREEN};
 use crate::screens::widgets;
 use crate::theme;
@@ -204,6 +205,11 @@ impl MultiplayerScreen {
         screen
     }
 
+    /// A career is about to become a room, or a room is being entered.
+    pub fn unsaved(&self) -> bool {
+        !matches!(self.step, Step::Menu)
+    }
+
     fn open_as_host(&self, account: &mut Account, ctx: &egui::Context, code: &str) -> Result<Connection, String> {
         if self.auto {
             println!("BF_ROOM={code}");
@@ -351,7 +357,7 @@ impl MultiplayerScreen {
 
         menu::page(ui, max_width, |ui| {
             let step_menu = matches!(self.step, Step::Menu);
-            if menu::header(ui, t, &t.text("online-title", None), &t.text("online-subtitle", None), true) {
+            if menu::header(ui, t, &t.text("online-title", None), &t.text("online-subtitle", None), !(step_menu && side_menu::beside(ui.ctx()))) {
                 if step_menu {
                     navigation = Navigation::Opening;
                 } else {
@@ -441,7 +447,9 @@ impl MultiplayerScreen {
                     ui.label(RichText::new(t.text("online-your-name", None)).font(theme::bold(13.0)).color(theme::MUTED));
                     account.name_field(ui, t);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if account.waiting() {
+                        if side_menu::beside(ui.ctx()) {
+                            // the account is at the top right corner
+                        } else if account.waiting() {
                             account.waiting_controls(ui, t);
                         } else if account.identity.account.is_some() {
                             ui.label(RichText::new(t.text("online-account-connected", None)).font(theme::regular(11.5)).color(theme::MUTED));

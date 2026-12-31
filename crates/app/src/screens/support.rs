@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, RichText, Stroke, vec2};
 
 use crate::Navigation;
 use crate::notices::{self, DISCORD_BLURPLE, DISCORD_URL};
-use crate::screens::{menu, widgets};
+use crate::screens::{menu, widgets, side_menu};
 use crate::{glyphs, motion, theme};
 
 const ISSUES_URL: &str = "https://github.com/neofoot-app/neofoot/issues";
@@ -26,7 +26,7 @@ impl SupportScreen {
     pub fn show(&mut self, ui: &mut egui::Ui, t: &Translator) -> Navigation {
         let mut navigation = Navigation::Stay;
         menu::page(ui, 760.0, |ui| {
-            if menu::header(ui, t, &t.text("support-title", None), &t.text("support-subtitle", None), true) {
+            if menu::header(ui, t, &t.text("support-title", None), &t.text("support-subtitle", None), !side_menu::beside(ui.ctx())) {
                 navigation = Navigation::Opening;
             }
             discord_hero(ui, t);

@@ -28,7 +28,7 @@ initial-settings-teams-count = { $count ->
 }
 initial-settings-section-leagues = Ligas Nacionais
 initial-settings-button-configure = configurar
-initial-settings-select-all = Selecionar todas as ligas
+initial-settings-select-all = Selecionar todas
 initial-settings-section-states = Estaduais
 initial-settings-checkbox-play-states = Jogar estaduais
 initial-settings-checkbox-play-regionals = Jogar regionais
@@ -102,3 +102,8 @@ state-23 = Santa Catarina
 state-24 = Sergipe
 state-25 = São Paulo
 state-26 = Tocantins
+
+# Leaving a screen by the side menu with something not saved
+leaving-title = Sair sem salvar?
+leaving-question = O que você fez nesta tela ainda não foi salvo e será perdido.
+leaving-open-failed = Não foi possível abrir a carreira

@@ -7,6 +7,7 @@ use neofoot_i18n::Translator;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 
 use crate::layout::{self, Layout};
+use crate::screens::side_menu;
 use crate::theme;
 
 /// The icons of the menu rows, drawn in code.
@@ -29,10 +30,33 @@ pub enum Glyph {
 }
 
 const LOGO: Picture = ("bytes://opening/logo.png", include_bytes!("../../assets/opening/logo.png"));
+/// The widest a screen gets beside the side menu.
+const WIDEST: f32 = 1500.0;
 pub const BRAND_HEIGHT: f32 = 60.0;
 
-/// Fills the screen with the backdrop and runs `add_contents` in a centered column `width` wide.
+/// Beside the side menu: everything from the left, as wide as the room up to [`WIDEST`].
+fn beside<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let pad = side_menu::PAD;
+            egui::Frame::new()
+                .inner_margin(egui::Margin { left: pad as i8, right: pad as i8, top: 4, bottom: 0 })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(WIDEST));
+                    add_contents(ui)
+                })
+                .inner
+        })
+        .inner
+}
+
+/// The screen's room: beside the side menu, or the whole window with the backdrop and
+/// `add_contents` in a centered column `width` wide.
 pub fn page<R>(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if side_menu::beside(ui.ctx()) {
+        return beside(ui, add_contents);
+    }
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::OUTER))
         .show(ui, |ui| {
@@ -86,6 +110,9 @@ pub fn brand_row(ui: &mut egui::Ui, t: &Translator, subtitle: &str) {
         glyph(p, mark.shrink(16.0), Glyph::Ball, theme::TEXT);
     }
     let x = mark.right() + 10.0;
+    if x >= rect.right() {
+        return;
+    }
     one_line(p, pos2(x, rect.center().y - 10.0), &t.text("app-title", None), theme::bold(28.0), theme::TEXT, rect.right() - x);
     one_line(p, pos2(x, rect.center().y + 17.0), subtitle, theme::regular(12.5), theme::MUTED, rect.right() - x);
 }
@@ -110,7 +137,7 @@ pub fn row(ui: &mut egui::Ui, glyph_kind: Glyph, title: &str, detail: &str, prim
         p.rect_stroke(rect, 10.0, Stroke::new(1.0, lerp(theme::BORDER, theme::GRID, hover)), egui::StrokeKind::Inside);
     }
     let ink = if enabled { if primary { Color32::WHITE } else { theme::TEXT } } else { theme::MUTED };
-    let badge = Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(36.0, 36.0));
+    let badge = Rect::from_center_size(pos2(rect.left() + 34.0_f32.min(rect.width() / 2.0), rect.center().y), vec2(36.0, 36.0));
     if !modern_picture(p, badge.shrink(2.0), picture(glyph_kind), enabled) {
         let badge_fill = if primary { Color32::from_white_alpha(36) } else { theme::ACCENT.gamma_multiply(if enabled { 0.22 } else { 0.08 }) };
         p.rect_filled(badge, 8.0, badge_fill);
@@ -118,7 +145,9 @@ pub fn row(ui: &mut egui::Ui, glyph_kind: Glyph, title: &str, detail: &str, prim
     }
     let x = badge.right() + 14.0;
     let room = rect.right() - 16.0 - x;
-    if detail.is_empty() {
+    if room <= 0.0 {
+        // only the icon fits
+    } else if detail.is_empty() {
         one_line(p, pos2(x, rect.center().y), title, theme::bold(15.0), ink, room);
     } else {
         one_line(p, pos2(x, rect.center().y - 9.0), title, theme::bold(15.0), ink, room);
@@ -142,12 +171,14 @@ pub fn side_row(ui: &mut egui::Ui, height: f32, icon: SideIcon, title: &str, tip
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, title));
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
     let p = ui.painter();
+    // in the rail there is only the icon
+    let rail = rect.width() < 120.0;
     p.rect_filled(rect, 0.0, theme::CARD_HOVER.gamma_multiply(hover * 0.8));
     if active {
         p.rect_filled(rect, 0.0, theme::CARD_HOVER.gamma_multiply(0.7));
         p.rect_filled(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 0.0, theme::ACCENT);
     }
-    let badge = Rect::from_center_size(pos2(rect.left() + 36.0, rect.center().y), vec2(26.0, 26.0));
+    let badge = Rect::from_center_size(pos2(if rail { rect.center().x } else { rect.left() + 36.0 }, rect.center().y), vec2(26.0, 26.0));
     match icon {
         SideIcon::Menu(kind) => {
             if !modern_picture(p, badge, picture(kind), true) {
@@ -157,7 +188,9 @@ pub fn side_row(ui: &mut egui::Ui, height: f32, icon: SideIcon, title: &str, tip
         SideIcon::Icon(glyph) => crate::screens::widgets::paint_icon(p, badge.shrink(1.0), glyph, theme::TEXT),
     }
     let x = badge.right() + 14.0;
-    one_line(p, pos2(x, rect.center().y), title, theme::bold(14.5), theme::TEXT, rect.right() - 12.0 - x);
+    if !rail {
+        one_line(p, pos2(x, rect.center().y), title, theme::bold(14.5), theme::TEXT, rect.right() - 12.0 - x);
+    }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if tip.is_empty() { response } else { response.on_hover_text(tip) }
 }
@@ -183,7 +216,7 @@ pub fn error(ui: &mut egui::Ui, text: &str) {
 }
 
 /// Text on one line, vertically centered on `left_center`, cut with "…" past `width`.
-fn one_line(p: &Painter, left_center: Pos2, text: &str, font: egui::FontId, color: Color32, width: f32) {
+pub fn one_line(p: &Painter, left_center: Pos2, text: &str, font: egui::FontId, color: Color32, width: f32) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
     let galley = p.layout_job(job);
@@ -342,12 +375,18 @@ fn polar(radius: f32, angle: f32) -> egui::Vec2 {
     vec2(angle.cos(), angle.sin()) * radius
 }
 
-/// The top of a menu page: back link, title and a line under it. True when back was clicked.
+/// The top of a menu page: back link, title (over the page, beside the side menu) and a line
+/// under it. True when back was clicked.
 pub fn header(ui: &mut egui::Ui, t: &Translator, title: &str, subtitle: &str, with_back: bool) -> bool {
-    ui.add_space(12.0);
+    let beside = side_menu::title(ui, title);
+    if !beside {
+        ui.add_space(12.0);
+    }
     let back = with_back && self::back(ui, t);
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(title).font(theme::bold(26.0)));
+    if !beside {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(title).font(theme::bold(26.0)));
+    }
     if !subtitle.is_empty() {
         ui.label(egui::RichText::new(subtitle).font(theme::regular(13.0)).color(theme::MUTED));
     }

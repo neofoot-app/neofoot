@@ -40,6 +40,7 @@ use crate::patches::{Location, OFFICIAL};
 use crate::screens::controls;
 use crate::screens::menu;
 use crate::screens::patches::issue_text;
+use crate::screens::side_menu;
 use crate::theme;
 
 use self::io::UploadedFile;
@@ -99,7 +100,7 @@ impl ImageSlot {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ClubForm {
     pub id: String,
     pub is_new: bool,
@@ -176,6 +177,10 @@ pub struct EditorScreen {
     pub club_filter: ClubFilter,
     pub selected_club: Option<String>,
     pub club_form: ClubForm,
+    /// The forms as they were read or saved last, to know what leaving would lose.
+    saved_club: ClubForm,
+    saved_league: Option<LeagueFile>,
+    saved_state_league: Option<StateLeagueFile>,
     pub squad_tab: SquadTab,
     pub selected_player: Option<usize>,
 
@@ -256,6 +261,9 @@ impl EditorScreen {
                 coach_country: "BRA".to_owned(),
                 ..Default::default()
             },
+            saved_club: ClubForm::default(),
+            saved_league: None,
+            saved_state_league: None,
             squad_tab: SquadTab::Main,
             selected_player: None,
             league_kind_tab: LeagueKindTab::National,
@@ -287,6 +295,23 @@ impl EditorScreen {
             name_lists: files.name_lists(),
             rng_seed: 20261026,
         }
+    }
+
+    #[cfg(test)]
+    pub fn type_for_test(&mut self) {
+        self.initialized = true;
+        self.club_form.name.push('x');
+    }
+
+    /// Something typed and not saved.
+    pub fn unsaved(&self) -> bool {
+        // what is typed to look for a rival, and the drawing to make, are not of the club
+        let club = ClubForm { rival_search: String::new(), crest_pattern: self.saved_club.crest_pattern, ..self.club_form.clone() };
+        self.initialized
+            && (club != self.saved_club
+                || self.saved_league.as_ref().is_some_and(|l| *l != self.league_form)
+                || self.saved_state_league.as_ref().is_some_and(|l| *l != self.state_league_form)
+                || self.player_modal.is_some())
     }
 
     /// Opens the Editor directly on a national league's configuration.
@@ -739,13 +764,18 @@ impl EditorScreen {
         let mut navigation = Navigation::Stay;
         menu::page(ui, 1200.0, |ui| {
             // Top bar: Back, Title, Patch Controls, Go to New Game
-            ui.add_space(16.0);
+            let beside = side_menu::title(ui, &t.text("editor-title", None));
+            if !beside {
+                ui.add_space(16.0);
+            }
             ui.horizontal(|ui| {
-                if menu::back(ui, t) {
-                    navigation = Navigation::Opening;
+                if !beside {
+                    if menu::back(ui, t) {
+                        navigation = Navigation::Opening;
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(t.text("editor-title", None)).font(theme::bold(24.0)));
                 }
-                ui.add_space(8.0);
-                ui.label(RichText::new(t.text("editor-title", None)).font(theme::bold(24.0)));
                 ui.label(RichText::new(t.text("editor-subtitle", None)).font(theme::regular(13.0)).color(theme::MUTED));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1323,7 +1353,10 @@ mod tests {
         editor.club_form.name = "Vila Exemplo".to_owned();
         editor.club_form.slug_input = "vila-exemplo".to_owned();
         editor.club_form.level = 15;
+        editor.initialized = true;
+        assert!(editor.unsaved());
         editor.save_club_form(&t, &files);
+        assert!(!editor.unsaved());
         assert_eq!(editor.selected_club.as_deref(), Some("bra/vila-exemplo"));
         assert!(editor.composed.content.clubs.contains_key("bra/vila-exemplo"));
         assert_eq!(

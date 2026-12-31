@@ -1043,6 +1043,7 @@ impl EditorScreen {
                 }],
             };
         }
+        self.saved_league = Some(self.league_form.clone());
     }
 
     pub(super) fn select_state_league(&mut self, state_code: &str) {
@@ -1061,6 +1062,7 @@ impl EditorScreen {
                 }],
             };
         }
+        self.saved_state_league = Some(self.state_league_form.clone());
     }
 
     pub(super) fn save_national_league(&mut self, t: &Translator, files: &GameFiles) {
@@ -1073,6 +1075,7 @@ impl EditorScreen {
             self.write_patch_file(&path, bytes);
         }
         self.persist_and_recompose(files);
+        self.saved_league = Some(self.league_form.clone());
         self.status_message = Some((t.text("editor-status-league-saved", None), false));
     }
 
@@ -1095,6 +1098,7 @@ impl EditorScreen {
             self.write_patch_file(&path, bytes);
         }
         self.persist_and_recompose(files);
+        self.saved_state_league = Some(self.state_league_form.clone());
         self.status_message = Some((t.text("editor-status-state-league-saved", None), false));
     }
 

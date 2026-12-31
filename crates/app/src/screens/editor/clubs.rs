@@ -1142,6 +1142,7 @@ impl EditorScreen {
             rival_search: String::new(),
             crest_pattern: 0,
         };
+        self.saved_club = self.club_form.clone();
     }
 
     /// Loads an existing club from the composed database into `club_form`.
@@ -1170,6 +1171,7 @@ impl EditorScreen {
             rival_search: String::new(),
             crest_pattern: 0,
         };
+        self.saved_club = self.club_form.clone();
     }
 
     fn duplicate_selected_club(&mut self, t: &Translator) {

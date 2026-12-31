@@ -14,6 +14,7 @@ use crate::game_files::GameFiles;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::game_files::file_stem;
 use crate::screens::menu::{self, Glyph};
+use crate::screens::side_menu;
 use crate::theme;
 use crate::screens::controls;
 
@@ -55,14 +56,9 @@ impl StartScreen {
         let mut navigation = Navigation::Stay;
         let mut result: Option<Result<Career, CareerError>> = None;
         menu::page(ui, 640.0, |ui| {
-            ui.add_space(20.0);
-            if menu::back(ui, t) {
+            if menu::header(ui, t, &t.text("opening-saved-game", None), &t.text("start-subtitle", None), !side_menu::beside(ui.ctx())) {
                 navigation = Navigation::Opening;
             }
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(t.text("opening-saved-game", None)).font(theme::bold(28.0)));
-            ui.label(egui::RichText::new(t.text("start-subtitle", None)).font(theme::regular(13.0)).color(theme::MUTED));
-            ui.add_space(6.0);
             if let Some(e) = &self.error {
                 ui.add_space(8.0);
                 menu::error(ui, e);

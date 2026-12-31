@@ -162,7 +162,7 @@ editor-league-restore = Restaurar Padrão
 editor-league-generate-missing = + Completar Liga (gerar { $count } clubes com elenco)
 editor-league-generate-four = + Gerar 4 Clubes
 editor-league-new-club-here = + Criar Clube Manualmente
-editor-league-divisions-title = Formato e Divisões (1ª a 4ª Divisão)
+editor-league-divisions-title = Formato e Divisões
 editor-league-add-division = + Adicionar Divisão
 editor-league-remove-division = − Remover Divisão
 editor-league-using-default-format = Usando o formato padrão do jogo. Clique em "+ Adicionar Divisão" para personalizar divisões, vagas e turnos.
@@ -211,7 +211,7 @@ editor-search-player-name = Nome do Jogador
 editor-search-player-hint = Digite parte do nome…
 editor-search-min-potential = Potencial Mínimo
 editor-search-stars-only = Apenas Craques (★)
-editor-search-wc-only = Apenas Top Mundial (✪)
+editor-search-wc-only = Apenas Top Mundial (★)
 editor-search-duplicates-only = Apenas Jogadores Duplicados
 editor-search-results-count = Mostrando { $shown } de { $total } jogadores encontrados
 

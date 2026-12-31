@@ -18,13 +18,11 @@ use crate::screens::opening::View;
 use crate::{glyphs, theme};
 
 const WIDTH: f32 = 290.0;
-/// With the icons alone, for a screen that needs the width.
-const RAIL: f32 = 68.0;
 pub const NARROW: f32 = 860.0;
 /// The strip over the screen: its title, and the account at the right.
 const TOP: f32 = 78.0;
 /// The room at both sides of a screen beside the menu.
-pub const PAD: f32 = 36.0;
+pub const PAD: f32 = 26.0;
 const GROUP_GAP: f32 = 13.0;
 const VERSION: f32 = 34.0;
 
@@ -66,11 +64,6 @@ impl Place {
             Place::Patches => (SideIcon::Menu(Glyph::Layers), "opening-patches", "opening-patches-detail"),
             Place::Support => (SideIcon::Menu(Glyph::Help), "opening-support", "opening-support-detail"),
         }
-    }
-
-    /// The icons alone beside it.
-    fn wants_width(self) -> bool {
-        self == Place::Editor
     }
 }
 
@@ -131,11 +124,10 @@ impl SideMenu {
     /// to go in the menu, and what the screen answered.
     pub fn frame<R>(&self, ui: &mut egui::Ui, t: &Translator, account: &mut Account, place: Place, add_contents: impl FnOnce(&mut egui::Ui, &mut Account) -> R) -> (Navigation, R) {
         let area = ui.available_rect_before_wrap();
-        let rail = place.wants_width();
-        let (side, main) = area.split_left_right_at_x(area.left() + if rail { RAIL } else { WIDTH });
+        let (side, main) = area.split_left_right_at_x(area.left() + WIDTH);
         ui.painter().rect_filled(main, 0.0, theme::OUTER);
         menu::backdrop(&ui.painter().with_clip_rect(main), main);
-        let mut navigation = self.edge(&mut ui.new_child(egui::UiBuilder::new().max_rect(side)), t, place, rail);
+        let mut navigation = self.edge(&mut ui.new_child(egui::UiBuilder::new().max_rect(side)), t, place);
 
         let (top, body) = main.split_top_bottom_at_y(main.top() + TOP);
         let corner = egui::UiBuilder::new().max_rect(top.with_max_x(top.right() - 18.0)).layout(egui::Layout::right_to_left(egui::Align::Center));
@@ -150,16 +142,16 @@ impl SideMenu {
     }
 
     /// The menu from the top to the bottom of the window.
-    fn edge(&self, ui: &mut egui::Ui, t: &Translator, place: Place, rail: bool) -> Navigation {
+    fn edge(&self, ui: &mut egui::Ui, t: &Translator, place: Place) -> Navigation {
         let mut navigation = Navigation::Stay;
         let area = ui.max_rect();
         ui.painter().rect_filled(area, 0.0, theme::HEADER);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         ui.add_space(16.0);
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(if rail { 4 } else { 14 }, 0)).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| {
             menu::brand_row(ui, t, &t.text("opening-subtitle", None));
             ui.add_space(16.0);
-            self.first(ui, t, rail, &mut navigation);
+            self.first(ui, t, &mut navigation);
         });
         // the exit, which the browser does not have, stays with the version at the bottom
         let exit = !cfg!(target_arch = "wasm32");
@@ -169,7 +161,7 @@ impl SideMenu {
         self.entries(ui, t, height, Some(place), &mut navigation);
         let bottom = if exit { height } else { 0.0 } + VERSION;
         ui.add_space((area.bottom() - ui.cursor().top() - bottom).max(0.0));
-        self.last(ui, t, height, rail, &mut navigation);
+        self.last(ui, t, height, &mut navigation);
         ui.painter().vline(area.right() - 0.5, area.y_range(), Stroke::new(1.0, theme::BORDER));
         navigation
     }
@@ -181,15 +173,15 @@ impl SideMenu {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             menu::brand_row(ui, t, &t.text("opening-subtitle", None));
             ui.add_space(16.0);
-            self.first(ui, t, false, &mut navigation);
+            self.first(ui, t, &mut navigation);
             self.entries(ui, t, 48.0, None, &mut navigation);
-            self.last(ui, t, 48.0, false, &mut navigation);
+            self.last(ui, t, 48.0, &mut navigation);
         });
         navigation
     }
 
     /// The large button on top: the latest career, or a new one when there is none.
-    fn first(&self, ui: &mut egui::Ui, t: &Translator, rail: bool, navigation: &mut Navigation) {
+    fn first(&self, ui: &mut egui::Ui, t: &Translator, navigation: &mut Navigation) {
         let (glyph, title, detail, to) = match &self.latest {
             Some((_, meta)) => {
                 let detail = t.text("opening-continue-detail", Some(&args([("club", meta.club.clone()), ("season", meta.season.to_string())])));
@@ -197,10 +189,7 @@ impl SideMenu {
             }
             None => (Glyph::Ball, "opening-new-game", t.text("opening-new-game-detail", None), Navigation::NewGame),
         };
-        let title = t.text(title, None);
-        let response = menu::row(ui, glyph, &title, &detail, true, true);
-        let response = if rail { response.on_hover_text(format!("{title}\n{detail}")) } else { response };
-        if response.clicked() {
+        if menu::row(ui, glyph, &t.text(title, None), &detail, true, true).clicked() {
             *navigation = to;
         }
     }
@@ -212,7 +201,6 @@ impl SideMenu {
     }
 
     fn entries(&self, ui: &mut egui::Ui, t: &Translator, height: f32, on: Option<Place>, navigation: &mut Navigation) {
-        let rail = ui.available_width() <= RAIL;
         for (i, group) in self.groups().enumerate() {
             if i > 0 {
                 ui.add_space(6.0);
@@ -222,7 +210,7 @@ impl SideMenu {
             for &place in group {
                 let (icon, title, detail) = place.entry();
                 let title = t.text(title, None);
-                let tip = if rail { title.clone() } else if detail.is_empty() { String::new() } else { t.text(detail, None) };
+                let tip = if detail.is_empty() { String::new() } else { t.text(detail, None) };
                 // the one on screen stays as it is
                 if menu::side_row(ui, height, icon, &title, &tip, on == Some(place)).clicked() && on != Some(place) {
                     *navigation = place.navigation();
@@ -232,20 +220,18 @@ impl SideMenu {
     }
 
     /// The exit and the version, which opens the list of the versions.
-    fn last(&self, ui: &mut egui::Ui, t: &Translator, height: f32, rail: bool, navigation: &mut Navigation) {
+    fn last(&self, ui: &mut egui::Ui, t: &Translator, height: f32, navigation: &mut Navigation) {
         if !cfg!(target_arch = "wasm32") {
             let title = t.text("opening-exit", None);
-            if menu::side_row(ui, height, SideIcon::Menu(Glyph::Power), &title, if rail { &title } else { "" }, false).clicked() {
+            if menu::side_row(ui, height, SideIcon::Menu(Glyph::Power), &title, "", false).clicked() {
                 *navigation = Navigation::Exit;
             }
         }
-        let number = env!("CARGO_PKG_VERSION");
-        let text = if rail { number.to_owned() } else { t.text("opening-version", Some(&args([("version", number.to_owned())]))) };
+        let text = t.text("opening-version", Some(&args([("version", env!("CARGO_PKG_VERSION").to_owned())])));
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), VERSION), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
         let color = if response.hovered() { theme::TEXT } else { theme::MUTED };
-        let (at, align) = if rail { (rect.center(), egui::Align2::CENTER_CENTER) } else { (pos2(rect.left() + 23.0, rect.center().y), egui::Align2::LEFT_CENTER) };
-        ui.painter().text(at, align, text, theme::regular(12.0), color);
+        ui.painter().text(pos2(rect.left() + 23.0, rect.center().y), egui::Align2::LEFT_CENTER, text, theme::regular(12.0), color);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t.text("news-all", None)).clicked() {
             *navigation = Navigation::Versions;
         }

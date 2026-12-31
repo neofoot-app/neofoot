@@ -110,9 +110,6 @@ pub fn brand_row(ui: &mut egui::Ui, t: &Translator, subtitle: &str) {
         glyph(p, mark.shrink(16.0), Glyph::Ball, theme::TEXT);
     }
     let x = mark.right() + 10.0;
-    if x >= rect.right() {
-        return;
-    }
     one_line(p, pos2(x, rect.center().y - 10.0), &t.text("app-title", None), theme::bold(28.0), theme::TEXT, rect.right() - x);
     one_line(p, pos2(x, rect.center().y + 17.0), subtitle, theme::regular(12.5), theme::MUTED, rect.right() - x);
 }
@@ -137,7 +134,7 @@ pub fn row(ui: &mut egui::Ui, glyph_kind: Glyph, title: &str, detail: &str, prim
         p.rect_stroke(rect, 10.0, Stroke::new(1.0, lerp(theme::BORDER, theme::GRID, hover)), egui::StrokeKind::Inside);
     }
     let ink = if enabled { if primary { Color32::WHITE } else { theme::TEXT } } else { theme::MUTED };
-    let badge = Rect::from_center_size(pos2(rect.left() + 34.0_f32.min(rect.width() / 2.0), rect.center().y), vec2(36.0, 36.0));
+    let badge = Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(36.0, 36.0));
     if !modern_picture(p, badge.shrink(2.0), picture(glyph_kind), enabled) {
         let badge_fill = if primary { Color32::from_white_alpha(36) } else { theme::ACCENT.gamma_multiply(if enabled { 0.22 } else { 0.08 }) };
         p.rect_filled(badge, 8.0, badge_fill);
@@ -145,9 +142,7 @@ pub fn row(ui: &mut egui::Ui, glyph_kind: Glyph, title: &str, detail: &str, prim
     }
     let x = badge.right() + 14.0;
     let room = rect.right() - 16.0 - x;
-    if room <= 0.0 {
-        // only the icon fits
-    } else if detail.is_empty() {
+    if detail.is_empty() {
         one_line(p, pos2(x, rect.center().y), title, theme::bold(15.0), ink, room);
     } else {
         one_line(p, pos2(x, rect.center().y - 9.0), title, theme::bold(15.0), ink, room);
@@ -171,14 +166,12 @@ pub fn side_row(ui: &mut egui::Ui, height: f32, icon: SideIcon, title: &str, tip
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, title));
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
     let p = ui.painter();
-    // in the rail there is only the icon
-    let rail = rect.width() < 120.0;
     p.rect_filled(rect, 0.0, theme::CARD_HOVER.gamma_multiply(hover * 0.8));
     if active {
         p.rect_filled(rect, 0.0, theme::CARD_HOVER.gamma_multiply(0.7));
         p.rect_filled(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 0.0, theme::ACCENT);
     }
-    let badge = Rect::from_center_size(pos2(if rail { rect.center().x } else { rect.left() + 36.0 }, rect.center().y), vec2(26.0, 26.0));
+    let badge = Rect::from_center_size(pos2(rect.left() + 36.0, rect.center().y), vec2(26.0, 26.0));
     match icon {
         SideIcon::Menu(kind) => {
             if !modern_picture(p, badge, picture(kind), true) {
@@ -188,9 +181,7 @@ pub fn side_row(ui: &mut egui::Ui, height: f32, icon: SideIcon, title: &str, tip
         SideIcon::Icon(glyph) => crate::screens::widgets::paint_icon(p, badge.shrink(1.0), glyph, theme::TEXT),
     }
     let x = badge.right() + 14.0;
-    if !rail {
-        one_line(p, pos2(x, rect.center().y), title, theme::bold(14.5), theme::TEXT, rect.right() - 12.0 - x);
-    }
+    one_line(p, pos2(x, rect.center().y), title, theme::bold(14.5), theme::TEXT, rect.right() - 12.0 - x);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if tip.is_empty() { response } else { response.on_hover_text(tip) }
 }

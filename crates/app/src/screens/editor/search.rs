@@ -263,12 +263,13 @@ impl EditorScreen {
                                                 ui.label(RichText::new("★").color(Color32::from_rgb(0xf5, 0xc8, 0x42)));
                                             }
                                             if p.world_class {
-                                                ui.label(RichText::new("✪").color(Color32::from_rgb(0xef, 0x44, 0x44)));
+                                                ui.label(RichText::new("★").color(Color32::from_rgb(0xef, 0x44, 0x44)));
                                             }
                                         });
                                     });
                                     // Traits
-                                    search_cell(ui, 150.0, |ui| {
+                                    // what the buttons at the right leave
+                                    search_cell(ui, (ui.available_width() - 124.0).clamp(0.0, 150.0), |ui| {
                                         let mut tr = String::new();
                                         if !p.trait1.is_empty() {
                                             tr.push_str(&trait_label(t, &p.trait1));
@@ -285,14 +286,14 @@ impl EditorScreen {
                                     // Actions
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui
-                                            .small_button("🗑")
+                                            .small_button(RichText::new(crate::glyphs::TRASH).font(theme::icon_font(13.0)))
                                             .on_hover_text(t.text("editor-player-delete", None))
                                             .clicked()
                                         {
                                             delete_hit = Some((hit.club_id.clone(), hit.youth, hit.index));
                                         }
                                         if ui
-                                            .small_button("⇄")
+                                            .small_button(RichText::new(crate::glyphs::MARKET).font(theme::icon_font(13.0)))
                                             .on_hover_text(t.text("editor-player-transfer", None))
                                             .clicked()
                                         {

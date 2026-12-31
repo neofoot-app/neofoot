@@ -220,6 +220,32 @@ pub struct EditorScreen {
     pub rng_seed: u64,
 }
 
+/// `n` fields of a form side by side; the four of a row in two rows of two where there is no room
+/// for them (beside the list and the menu, in a small window).
+fn fields<R>(ui: &mut egui::Ui, n: usize, add_contents: impl FnOnce(&mut [egui::Ui]) -> R) -> R {
+    const ROOM: f32 = 640.0;
+    // a label over a control
+    const ROW: f32 = 60.0;
+    if n < 4 || ui.available_width() >= ROOM {
+        return ui.columns(n, add_contents);
+    }
+    let gap = ui.spacing().item_spacing.x;
+    let area = ui.available_rect_before_wrap();
+    let width = (area.width() - gap) / 2.0;
+    let mut cells: Vec<egui::Ui> = (0..n)
+        .map(|i| {
+            let at = area.min + vec2((i % 2) as f32 * (width + gap), (i / 2) as f32 * ROW);
+            let mut cell = ui.new_child(egui::UiBuilder::new().id_salt(("field", i)).max_rect(egui::Rect::from_min_size(at, vec2(width, ROW))).layout(egui::Layout::top_down(egui::Align::Min)));
+            cell.set_width(width);
+            cell
+        })
+        .collect();
+    let answer = add_contents(&mut cells);
+    let bottom = cells.iter().map(|c| c.min_rect().bottom()).fold(area.top(), f32::max);
+    ui.allocate_rect(egui::Rect::from_min_max(area.min, egui::pos2(area.right(), bottom)), egui::Sense::hover());
+    answer
+}
+
 impl EditorScreen {
     pub fn new(files: &GameFiles) -> Self {
         let default_id = "local/meu-patch".to_owned();
@@ -885,7 +911,9 @@ impl EditorScreen {
                 let current_label = format!("{} ({})", self.manifest.name, self.manifest.id);
                 let mut switch_to: Option<Location> = None;
                 egui::ComboBox::from_id_salt("editor-active-patch-combo")
-                    .width(240.0)
+                    // room for the counts at the right
+                    .width((ui.available_width() - 550.0).clamp(140.0, 240.0))
+                    .truncate()
                     .selected_text(current_label)
                     .show_ui(ui, |ui| {
                         if let Some(list) = files.patches.list() {

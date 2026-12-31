@@ -1,7 +1,7 @@
 # Modo online (docs/online.md)
 
 opening-multiplayer = Multijogador
-opening-multiplayer-detail = Jogue a mesma carreira com amigos, cada um no seu clube
+opening-multiplayer-detail = Uma carreira com amigos, cada um no seu clube
 
 online-title = Multijogador
 online-subtitle = Dispute a Liga da Semana contra até 20 técnicos ou abra uma carreira com amigos.
@@ -157,10 +157,9 @@ online-hub-lightning-title = Sala Relâmpago (1 noite)
 online-hub-lightning-desc = Rodadas a cada 3 minutos com substituições ao vivo. Fecha a temporada na mesma sessão.
 online-hub-create-club-badge = Criar próprio time
 online-hub-join-official = Entrar na sala oficial
-online-hub-login-required = Entre com sua conta Discord para jogar Salas Oficiais (entra automaticamente no servidor oficial do NeoFoot).
+online-hub-login-required = As Salas Oficiais pedem uma conta Discord. O login fica na tela inicial e vale para o jogo todo; as salas da Comunidade não precisam dele.
 online-hub-account-connected = Conta conectada: { $handle }
 online-hub-login-discord = Entrar com Discord
-online-hub-discord-waiting = Aguardando login no Discord... conclua no navegador.
 online-hub-logout = Sair da conta
 online-hub-active-limit = Salas oficiais ativas: { $count }/4
 
@@ -227,3 +226,18 @@ online-close-room-tip = Salva a carreira e fecha a sala. Os outros ficam com a c
 online-leave = Sair da sala
 online-leave-tip = Sua cópia fica salva e você pode voltar pela tela Multijogador.
 online-receiving = Recebendo a carreira: { $have } de { $total } MB
+
+# The account (optional), on the opening screen
+online-account-login-title = Entre na sua conta
+online-account-login-detail = É opcional: libera as Salas Oficiais e o ranking. Ao entrar, você também passa a fazer parte do servidor do NeoFoot no Discord.
+online-account-no-server = Esta versão foi compilada sem o endereço do servidor online.
+online-account-waiting = Conclua o login no navegador
+online-account-waiting-detail = Abrimos a página do Discord. Quando você terminar lá, o jogo reconhece sozinho.
+online-account-connected = Conta conectada
+online-account-stats = { $rooms } de 4 salas ativas · { $points ->
+    [one] { $points } ponto
+   *[other] { $points } pontos
+} · { $titles ->
+    [one] { $titles } título
+   *[other] { $titles } títulos
+}

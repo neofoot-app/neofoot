@@ -44,7 +44,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn color(self) -> egui::Color32 {
+    pub fn color(self) -> egui::Color32 {
         match self {
             Kind::Info => theme::INFO,
             Kind::Success => theme::GOOD,
@@ -94,7 +94,7 @@ impl Text {
         Text::Key(key.to_owned(), args.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
     }
 
-    fn resolve(&self, t: &Translator) -> String {
+    pub fn resolve(&self, t: &Translator) -> String {
         match self {
             Text::Plain(text) => text.clone(),
             Text::Key(key, list) if list.is_empty() => t.text(key, None),
@@ -216,6 +216,8 @@ struct Center {
     ctx: Option<egui::Context>,
     seen: Option<HashSet<String>>,
     requests: Vec<Request>,
+    /// The feed's notices, seen or not, for the news of the opening screen.
+    news: Vec<Notice>,
     posted: u64,
 }
 
@@ -254,6 +256,11 @@ pub fn push(notice: Notice) {
 /// Takes a notice off the screen because what it said is no longer so.
 pub fn withdraw(id: &str) {
     with(|c| c.queue.retain(|l| l.notice.id.as_deref() != Some(id)));
+}
+
+/// The project's announcements of today, the ones already closed too.
+pub fn news() -> Vec<Notice> {
+    with(|c| c.news.clone())
 }
 
 /// What the notices clicked asked of the app since the last call.
@@ -519,7 +526,9 @@ fn fetch_feed() {
         if !response.ok {
             return;
         }
-        for notice in parse_feed(&response.bytes, neofoot_i18n::DEFAULT_LOCALE, today(), current_version()) {
+        let notices = parse_feed(&response.bytes, neofoot_i18n::DEFAULT_LOCALE, today(), current_version());
+        with(|c| c.news.clone_from(&notices));
+        for notice in notices {
             push(notice);
         }
     });
@@ -557,7 +566,7 @@ fn current_version() -> (u32, u32, u32) {
     parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0))
 }
 
-fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     let mut parts = text.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
     Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
 }

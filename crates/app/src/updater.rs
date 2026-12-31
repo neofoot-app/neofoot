@@ -142,7 +142,12 @@ fn update(f: impl FnOnce(&mut Snapshot)) {
 }
 
 pub fn snapshot() -> Snapshot {
-    state().lock().map(|s| s.snapshot.clone()).unwrap_or_else(|e| e.into_inner().snapshot.clone())
+    read(Snapshot::clone)
+}
+
+/// Looks at the state without copying it.
+pub fn read<R>(f: impl FnOnce(&Snapshot) -> R) -> R {
+    f(&state().lock().unwrap_or_else(|e| e.into_inner()).snapshot)
 }
 
 /// On the app's start: clears what an earlier update left and checks for a new release.

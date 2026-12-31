@@ -9,6 +9,7 @@ use eframe::egui::{self, Align2, Color32, Rect, Stroke, pos2, vec2};
 use crate::game_files::GameFiles;
 use crate::screens::changes::ChangesState;
 use crate::screens::form::{Question, Reply};
+use crate::screens::news::Notes;
 use crate::screens::{controls, menu, modkit, widgets};
 use crate::updater::{self, Blocked, Phase, Version};
 use crate::{format, glyphs, motion, theme};
@@ -340,118 +341,6 @@ fn paint_notes(ui: &mut egui::Ui, t: &Translator, release: &updater::Release) {
             ui.add(egui::Label::new(egui::RichText::new(&notes.title).font(theme::bold(16.0))).wrap());
             ui.add_space(8.0);
         }
-        ui.spacing_mut().item_spacing.y = 3.0;
-        for (i, (topic, text)) in notes.items.iter().enumerate() {
-            if i > 0 {
-                ui.add_space(8.0);
-                let y = ui.cursor().top();
-                ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, theme::BORDER.gamma_multiply(0.6)));
-                ui.add_space(9.0);
-            }
-            if !topic.is_empty() {
-                ui.add(egui::Label::new(egui::RichText::new(topic).font(theme::bold(13.0))).wrap());
-            }
-            if !text.is_empty() {
-                ui.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(13.0)).color(theme::MUTED)).wrap());
-            }
-        }
+        notes.items(ui);
     });
-}
-
-/// A release's notes as the window shows them: its title and its items, each with the subject
-/// it starts with ("Online: ..."), if any.
-#[derive(Debug, Default, PartialEq)]
-struct Notes {
-    title: String,
-    items: Vec<(String, String)>,
-}
-
-impl Notes {
-    /// The longest beginning of an item taken as its subject.
-    const LONGEST_TOPIC: usize = 48;
-
-    fn read(notes: &str) -> Notes {
-        let mut lines: Vec<String> = Vec::new();
-        let mut title = String::new();
-        // a line that is not an item goes on with the one before, until a blank line
-        let mut going = false;
-        for line in notes.lines() {
-            let line = line.trim().replace("**", "").replace('`', "");
-            let heading = line.starts_with('#');
-            let text = line.trim_start_matches('#').trim();
-            // GitHub's own list of pull requests, down to the end
-            if text.starts_with("What's Changed") || text.starts_with("Full Changelog") {
-                break;
-            }
-            if text.is_empty() {
-                going = false;
-            } else if let Some(item) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) {
-                lines.push(item.trim().to_owned());
-                going = true;
-            } else if title.is_empty() && lines.is_empty() {
-                title = text.to_owned();
-            } else if going && !heading {
-                let last = lines.last_mut().expect("an item is going on");
-                last.push(' ');
-                last.push_str(text);
-            } else {
-                lines.push(text.to_owned());
-                going = !heading;
-            }
-        }
-        let items = lines
-            .into_iter()
-            .map(|line| match line.split_once(": ") {
-                Some((topic, text)) if topic.chars().count() <= Self::LONGEST_TOPIC => (topic.to_owned(), capitalized(text)),
-                _ => (String::new(), line),
-            })
-            .collect();
-        Notes { title: capitalized(without_version(&title)), items }
-    }
-}
-
-/// "v0.3.0: new screens" and "feat: new screens (v0.3.0)" without the version, already on screen.
-fn without_version(title: &str) -> &str {
-    let mut title = title;
-    if let Some((before, after)) = title.split_once(": ")
-        && (Version::parse(before).is_some() || ["feat", "fix", "chore"].contains(&before))
-    {
-        title = after;
-    }
-    match title.rsplit_once(" (") {
-        Some((before, version)) if version.strip_suffix(')').and_then(Version::parse).is_some() => before,
-        _ => title,
-    }
-}
-
-fn capitalized(text: &str) -> String {
-    let mut chars = text.trim().chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn item(topic: &str, text: &str) -> (String, String) {
-        (topic.to_owned(), text.to_owned())
-    }
-
-    #[test]
-    fn the_notes_are_read_by_subject() {
-        let notes = Notes::read("v1.2.3: new screens\n\n- **Squad**: a new column,\n  with icons.\n- One more thing.\n\n**Full Changelog**: https://example.com/v1.2.2...v1.2.3");
-        assert_eq!(notes, Notes { title: "New screens".into(), items: vec![item("Squad", "A new column, with icons."), item("", "One more thing.")] });
-    }
-
-    #[test]
-    fn the_list_of_pull_requests_is_left_out() {
-        assert_eq!(Notes::read("## What's Changed\n* A change by @someone in https://example.com/1\n\n**Full Changelog**: https://example.com"), Notes::default());
-        assert_eq!(Notes::read(""), Notes::default());
-    }
-
-    #[test]
-    fn the_title_loses_the_version() {
-        assert_eq!(without_version("feat: updates and saves (v0.2.34)"), "updates and saves");
-        assert_eq!(without_version("Goals (and more)"), "Goals (and more)");
-    }
 }

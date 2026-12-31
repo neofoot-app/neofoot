@@ -36,6 +36,8 @@ pub struct App {
     pub t: Translator,
     pub files: GameFiles,
     state: State,
+    /// The player's account, the same on every screen.
+    account: crate::screens::account::Account,
     frames: u32,
     /// `BF_FPS`: since when, frames, CPU seconds.
     fps: (f64, u32, f32),
@@ -44,7 +46,7 @@ pub struct App {
 impl App {
     /// The app already in a career.
     pub fn with_career(t: Translator, files: GameFiles, career: Career) -> Self {
-        App { t, files, state: State::Career(Box::new(CareerScreen::new(career))), frames: 0, fps: (0.0, 0, 0.0) }
+        App { t, files, state: State::Career(Box::new(CareerScreen::new(career))), account: crate::screens::account::Account::load(), frames: 0, fps: (0.0, 0, 0.0) }
     }
 
     /// The career on screen, if any.
@@ -259,7 +261,7 @@ impl App {
         {
             state = State::Multiplayer(Box::new(screen));
         }
-        App { t, files, state, frames: 0, fps: (0.0, 0, 0.0) }
+        App { t, files, state, account: crate::screens::account::Account::load(), frames: 0, fps: (0.0, 0, 0.0) }
     }
 }
 
@@ -396,14 +398,15 @@ impl App {
         if self.files.patches.busy() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
+        self.account.tick(ui.ctx());
         let navigation = match &mut self.state {
-            State::Opening(screen) => screen.show(ui, &self.t, &self.files),
+            State::Opening(screen) => screen.show(ui, &self.t, &self.files, &mut self.account),
             State::NewGame(screen) => screen.show(ui, &self.t, &self.files),
             State::SavedGame(screen) => screen.show(ui, &self.t, &self.files),
             State::Patches(screen) => screen.show(ui, &self.t, &self.files),
             State::Editor(screen) => screen.show(ui, &self.t, &self.files),
             State::Support(screen) => screen.show(ui, &self.t),
-            State::Multiplayer(screen) => screen.show(ui, &self.t, &self.files),
+            State::Multiplayer(screen) => screen.show(&mut self.account, ui, &self.t, &self.files),
             State::Career(screen) => screen.show(ui, &self.t, &self.files),
         };
         notices::show(ui.ctx(), &self.t);

@@ -24,6 +24,9 @@ pub struct Account {
     profile_loaded: bool,
     /// Until when the login in the browser is waited for; 0 when there is none.
     waiting_until: f64,
+    /// Ask once for a login finished elsewhere: in the browser, "Voltar ao NeoFoot" opens the
+    /// game anew, and the tab that started the login sleeps while it is behind the others.
+    check_login: bool,
     next_poll: f64,
     poll_pending: Option<Pending<DiscordPollReply>>,
     avatar_url: String,
@@ -48,6 +51,7 @@ impl Account {
             profile_pending: None,
             profile_loaded: false,
             waiting_until: 0.0,
+            check_login: true,
             next_poll: 0.0,
             poll_pending: None,
             avatar_url: String::new(),
@@ -118,7 +122,7 @@ impl Account {
     }
 
     fn tick_login(&mut self, ctx: &egui::Context) {
-        if !self.waiting() {
+        if self.identity.account.is_some() {
             return;
         }
         if let Some(result) = self.poll_pending.as_ref().and_then(net::take) {
@@ -133,13 +137,25 @@ impl Account {
             }
         }
         let now = crate::online::clock();
-        if now >= self.waiting_until {
-            self.cancel_login();
-            return;
+        if self.waiting() {
+            if now >= self.waiting_until {
+                self.waiting_until = 0.0;
+                self.check_login = true;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            }
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        if self.poll_pending.is_none() && now >= self.next_poll {
+        let due = self.check_login || (self.waiting() && now >= self.next_poll);
+        if self.poll_pending.is_none() && due {
+            self.check_login = false;
             self.next_poll = now + LOGIN_POLL;
+            // another tab of the game may have taken the login
+            if let Some(account) = Identity::load().account {
+                self.identity.account = Some(account);
+                self.cancel_login();
+                self.refresh();
+                return;
+            }
             self.poll_pending = net::poll_discord_auth(ctx, &self.identity.key);
         }
     }

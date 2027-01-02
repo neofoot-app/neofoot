@@ -1,0 +1,58 @@
+# Tests of the game, the online rooms and the relay, for a branch about to become a release:
+# git push origin <branch>:release/0.3.4
+name: Tests
+
+on:
+  push:
+    branches: ["release/**"]
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  game:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux libraries of the window
+        run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Official teams of the rooms
+        run: |
+          git clone -q --depth 1 https://github.com/neofoot-app/database /tmp/database
+          cd /tmp/database && mkdir -p "$GITHUB_WORKSPACE/server/relay/src/assets"
+          zip -qr "$GITHUB_WORKSPACE/server/relay/src/assets/official-db.zip" . -x '.git/*' '*.png'
+
+      - name: Tests
+        run: cargo test --locked --no-fail-fast --lib --bins --tests -p neofoot -p neofoot-online -p neofoot-server-wasm -p neofoot-i18n
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+      - run: cargo check --locked -p neofoot --target wasm32-unknown-unknown
+
+  relay:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --experimental-strip-types --test test/weeks.test.js test/email-auth.test.js

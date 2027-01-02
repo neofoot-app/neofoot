@@ -1373,6 +1373,8 @@ export class OfficialHub {
         members,
         podium,
         brief: roomBrief(room),
+        // only of a room that outlives its week: the others end with the catalog's
+        ends_at_unix: extendedEnd(room.code),
         standings: (await this.state.storage.get<StandingRow[][]>(`standings:${code}`)) ?? [],
       });
     }

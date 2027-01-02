@@ -236,11 +236,7 @@ pub fn panel(s: &mut CareerScreen, ctx: &egui::Context, t: &Translator, files: &
     offers(s, ctx, t, files);
     counter_offers(s, ctx, t, files);
     super::brief::window(s, ctx, t);
-    if !s.room_state.brief.first()
-        && s.online.as_ref().is_some_and(|o| !o.is_host() && o.closed.is_none() && o.room().is_some() && !o.phase().is_finished())
-        && s.career.human_club().is_none()
-        && !s.room_state.dismissed
-    {
+    if choosing_club(s) && !s.room_state.brief.first() {
         club_picker(s, ctx, t, files);
     }
 }
@@ -631,6 +627,13 @@ fn lobby_modal(s: &mut CareerScreen, ctx: &egui::Context, t: &Translator, files:
     if start_clicked && let Some(o) = s.online.as_mut() {
         o.start_room();
     }
+}
+
+/// A player of the room without a club, who has not chosen to only watch.
+pub fn choosing_club(s: &CareerScreen) -> bool {
+    s.online.as_ref().is_some_and(|o| !o.is_host() && o.closed.is_none() && o.room().is_some() && !o.phase().is_finished())
+        && s.career.human_club().is_none()
+        && !s.room_state.dismissed
 }
 
 /// Modern Club Picker, Random Draw, and "Criar seu próprio time" studio.

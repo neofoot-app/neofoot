@@ -278,6 +278,12 @@ impl CareerScreen {
             self.contract_checks();
         }
         super::career_patches::tell_what_entered(&self.career.world, &mut self.expansion, t);
+        // who still has no club picks it over an empty screen: another club's would look like his
+        if super::room::choosing_club(self) {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::OUTER)).show(ui, |ui| super::menu::backdrop(ui.painter(), ui.max_rect()));
+            super::room::panel(self, &ui.ctx().clone(), t, files);
+            return if self.online.as_ref().is_some_and(|o| o.leave) { Navigation::CloseCareer } else { navigation };
+        }
         // Not in the original: the game is 1280 wide; here it takes the whole window
         let toolbar = egui::Frame::new().fill(theme::HEADER).inner_margin(egui::Margin::symmetric(6, 2)).outer_margin(egui::Margin { left: 0, right: 0, top: 4, bottom: 0 });
         egui::Panel::top("toolbar").frame(egui::Frame::new().fill(theme::OUTER)).show(ui, |ui| {

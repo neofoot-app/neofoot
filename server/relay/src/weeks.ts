@@ -34,20 +34,36 @@ const SPECIALS: Record<string, WeekSpecial> = {
   },
 };
 
+/** Leagues that go on after their week, by room: when they end, and what their coaches read. */
+const EXTENDED: Record<string, { ends_at_unix: number; announcement: BriefItem }> = {
+  KZ33RP: {
+    ends_at_unix: 1_799_636_400, // Monday 2027-01-11, 00:00 in Brasília
+    announcement: {
+      title: "Esta liga ganhou mais uma semana",
+      text: "O campeonato continua até domingo, 10 de janeiro, com as rodadas mais espaçadas, para terminar jogado até o fim.",
+    },
+  },
+};
+
+export function extendedEnd(code: string): number | null {
+  return EXTENDED[code]?.ends_at_unix ?? null;
+}
+
 export function weekSpecial(week_id: string | undefined, format: string): WeekSpecial | null {
   return (format === "daily" && week_id && SPECIALS[week_id]) || null;
 }
 
-export function roomBrief(room: { week_id: string; league_name: string; format: Format }): RoomBrief {
+export function roomBrief(room: { code: string; week_id: string; league_name: string; format: Format }): RoomBrief {
   const daily = room.format === "daily";
+  const extended = EXTENDED[room.code];
   return {
-    id: `${room.week_id}-${room.format}`,
+    id: `${room.week_id}-${room.format}${extended ? "-extended" : ""}`,
     title: room.league_name,
     subtitle: daily ? "Liga Semanal · de segunda a domingo" : "Sala Relâmpago · uma noite",
-    announcement: weekSpecial(room.week_id, room.format)?.announcement ?? null,
+    announcement: extended?.announcement ?? weekSpecial(room.week_id, room.format)?.announcement ?? null,
     sections: [
       daily
-        ? { title: "Campeonato", text: "Uma temporada da liga, com até 20 técnicos por sala. Os outros clubes ficam com o computador. Termina no domingo." }
+        ? { title: "Campeonato", text: "Uma temporada da liga, com até 20 técnicos por sala. Os outros clubes ficam com o computador." + (extended ? "" : " Termina no domingo.") }
         : { title: "Campeonato", text: "Uma temporada inteira na mesma noite, com até 20 técnicos por sala. Depois que começa, ninguém mais entra." },
       daily
         ? { title: "Rodadas", text: "Das 10h às 23h, no horário de Brasília, sempre na hora marcada. Escale quando puder e pode fechar o jogo." }

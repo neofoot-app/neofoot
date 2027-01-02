@@ -9,7 +9,7 @@
 
 import { createOfficialRoomState, handleOfficialEvent, type KernelSummary, type OutFrame, type StandingRow } from "./official-wasm";
 import { EMAIL_ACTIONS, EmailAuth, type EmailAccount, type EmailEnv } from "./email-auth";
-import { roomBrief, weekSpecial } from "./weeks";
+import { extendedEnd, roomBrief, weekSpecial } from "./weeks";
 
 export interface Env extends EmailEnv {
   ROOMS: DurableObjectNamespace;
@@ -67,7 +67,7 @@ function currentWeeklyLeague(nowMs = Date.now()) {
 
 /** What the kernel needs to fit the league's rounds in its week. */
 function weekClock(settings: Settings) {
-  return { now: Math.floor(Date.now() / 1000), end: settings.ends_at_unix ?? currentWeeklyLeague().ends_at_unix };
+  return { now: Math.floor(Date.now() / 1000), end: extendedEnd(settings.code) ?? settings.ends_at_unix ?? currentWeeklyLeague().ends_at_unix };
 }
 
 function randomCode(): string {

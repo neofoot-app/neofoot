@@ -1323,7 +1323,7 @@ pub(super) fn official_rules_guide(ui: &mut egui::Ui) {
                     guide_item(
                         ui,
                         "Liga Semanal (Segunda a Domingo)",
-                        "Toda segunda 00h (BRT) começa uma nova liga destaque. As rodadas são das 10h às 23h (BRT), e a agenda se ajusta ao tamanho do campeonato para ele terminar no domingo. Você escala quando puder e pode fechar o jogo: seu time entra na fila e a rodada roda sozinha no horário. Se ninguém escalar, a rodada não acontece. Libera o clube após um dia inteiro de rodadas sem escalar.",
+                        "Toda segunda 00h (BRT) começa uma nova liga destaque. As rodadas são das 10h às 23h (BRT), e a agenda se ajusta ao tamanho do campeonato para ele terminar no domingo. Você escala quando puder e pode fechar o jogo: seu time entra na fila e a rodada roda sozinha no horário. Se você faltar, o assistente técnico escala por você. Quem passa um dia inteiro de rodadas sem escalar perde o clube.",
                     );
                     ui.add_space(6.0);
                     guide_item(
@@ -1335,7 +1335,7 @@ pub(super) fn official_rules_guide(ui: &mut egui::Ui) {
                     guide_item(
                         ui,
                         "Fair play oficial",
-                        "Até 20 técnicos por sala e limite de 4 salas oficiais ativas por conta Discord. Transferências entre técnicos respeitam a faixa de 65% a 165% do valor de mercado.",
+                        "Até 20 técnicos por sala e limite de 4 salas oficiais ativas por conta. Transferências entre técnicos respeitam a faixa de 65% a 165% do valor de mercado.",
                     );
                 });
 

@@ -649,7 +649,7 @@ mod tests {
         }
         let mut harness = egui_kittest::Harness::builder().with_accessibility_check(false).with_size(DESIGN).build_ui_state(show, app);
         harness.run_steps(3);
-        harness.get_by_label("Suporte").click();
+        harness.get_by_label("Suporte e comunidade").click();
         harness.run_steps(3);
         assert!(harness.state().leaving.is_some());
         assert!(matches!(harness.state().state, State::Editor(_)));
@@ -660,7 +660,7 @@ mod tests {
         // saved, or nothing typed: straight to the other screen
         harness.state_mut().state = State::Patches(PatchesScreen::new());
         harness.run_steps(2);
-        harness.get_by_label("Suporte").click();
+        harness.get_by_label("Suporte e comunidade").click();
         harness.run_steps(3);
         assert!(matches!(harness.state().state, State::Support(_)));
     }

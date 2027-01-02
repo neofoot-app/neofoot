@@ -49,13 +49,35 @@ jobs:
 
   relay:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server/relay
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-server
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.129
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - run: node --experimental-strip-types --test test/weeks.test.js test/email-auth.test.js
+      - name: Kernel of the rooms
+        run: |
+          git clone -q --depth 1 https://github.com/neofoot-app/database /tmp/database
+          NEOFOOT_DATABASE_DIR=/tmp/database bash server/relay/build-wasm.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-wasm
+          path: server/relay/src/assets/neofoot_server_wasm*
+      - name: Tests against a local relay
+        working-directory: server/relay
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npm ci
+          npx tsc --noEmit -p .
+          npx wrangler dev --port 8791 --var RESEND_API_KEY:test --var RESEND_API_URL:http://127.0.0.1:8799 > dev.log 2>&1 &
+          for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8791/ && break; sleep 1; done
+          RELAY=http://127.0.0.1:8791 node --experimental-strip-types --test test/*.test.js || { tail -50 dev.log; exit 1; }

@@ -49,7 +49,9 @@ pub fn wide_button(ui: &mut egui::Ui, text: &str, kind: Kind, enabled: bool) -> 
 
 /// The − and + of a number field, as small secondary buttons.
 pub fn stepper(ui: &mut egui::Ui, glyph: &str, enabled: bool) -> egui::Response {
-    let button = egui::Button::new(egui::RichText::new(glyph).font(theme::bold(15.0)).color(if enabled { theme::TEXT } else { theme::MUTED }))
+    // a sign of the text's font, or an icon (`glyphs`)
+    let font = if glyph.starts_with(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) { theme::icon_font(17.0) } else { theme::bold(15.0) };
+    let button = egui::Button::new(egui::RichText::new(glyph).font(font).color(if enabled { theme::TEXT } else { theme::MUTED }))
         .fill(theme::CARD)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(8)

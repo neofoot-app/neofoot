@@ -7,8 +7,8 @@ use eframe::egui::{self, Color32, RichText, vec2};
 
 use crate::online::identity::OfficialAccount;
 use crate::online::net::{self, EmailReply, Pending};
+use crate::screens::account::discord_cta_button;
 use crate::screens::controls::{self, Kind};
-use crate::screens::multiplayer::discord_cta_button;
 use crate::screens::widgets;
 use crate::theme;
 
@@ -197,12 +197,16 @@ impl Login {
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
+        // taken from the screen under the window, which it would leave
+        if self.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.open = false;
+        }
         if !self.open {
             return None;
         }
         let mut event = None;
         let frame = egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0, theme::BORDER)).corner_radius(12).inner_margin(22);
-        let modal = egui::Modal::new(egui::Id::unique("login")).backdrop_color(Color32::from_black_alpha(140)).frame(frame).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("login")).backdrop_color(Color32::from_black_alpha(140)).frame(frame).show(ctx, |ui| {
             // a narrow phone still has the frame and a margin around it
             ui.set_width(WIDTH.min(ctx.content_rect().width() - 64.0));
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -262,9 +266,6 @@ impl Login {
                 self.other_ways(ui, t, name);
             }
         });
-        if modal.response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.open = false;
-        }
         event
     }
 

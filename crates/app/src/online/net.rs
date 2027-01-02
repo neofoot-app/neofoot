@@ -321,7 +321,7 @@ pub fn join_official(ctx: &egui::Context, token: &str, format: &str, create_own_
     Ok(fetch_json(ctx, req, |c: Created| c.code))
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct DiscordPollReply {
     pub pending: bool,
     #[serde(default)]

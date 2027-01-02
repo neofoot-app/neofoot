@@ -18,7 +18,7 @@ use crate::screens::menu;
 use crate::theme;
 
 use super::generator::generate_club;
-use super::{
+use super::{ fields,
     EditorScreen, LeagueFilter, LeagueKindTab, Tab, country_label, min_teams_for_country,
     state_format_label, state_label,
 };
@@ -414,7 +414,7 @@ impl EditorScreen {
                 let mut div_name = d.division_name.clone().unwrap_or_default();
 
                 // Row 1: Championship Name, Division Name, Total Teams, Turns
-                ui.columns(4, |cols| {
+                fields(ui, 4, |cols| {
                     cols[0].vertical(|ui| {
                         menu::field_label(ui, &t.text("editor-div-championship-name", None));
                         if ui.add(egui::TextEdit::singleline(&mut champ_name).desired_width((ui.available_width() - 16.0).max(28.0))).changed() {
@@ -448,7 +448,7 @@ impl EditorScreen {
                 ui.add_space(6.0);
 
                 // Row 2: Groups, Knockout, Relegated, Direct Relegated / Promotion
-                ui.columns(4, |cols| {
+                fields(ui, 4, |cols| {
                     cols[0].vertical(|ui| {
                         menu::field_label(ui, &t.text("editor-div-groups", None));
                         let group_options = [0, 2, 4, 8, 12, 16];
@@ -983,7 +983,7 @@ impl EditorScreen {
                                     .color(theme::ACCENT),
                             );
                             ui.add_space(6.0);
-                            ui.columns(3, |cols| {
+                            fields(ui, 4, |cols| {
                                 cols[0].vertical(|ui| {
                                     menu::field_label(ui, &t.text("editor-state-format", None));
                                     egui::ComboBox::from_id_salt(("state-div-fmt", idx))
@@ -1043,6 +1043,7 @@ impl EditorScreen {
                 }],
             };
         }
+        self.saved_league = Some(self.league_form.clone());
     }
 
     pub(super) fn select_state_league(&mut self, state_code: &str) {
@@ -1061,6 +1062,7 @@ impl EditorScreen {
                 }],
             };
         }
+        self.saved_state_league = Some(self.state_league_form.clone());
     }
 
     pub(super) fn save_national_league(&mut self, t: &Translator, files: &GameFiles) {
@@ -1073,6 +1075,7 @@ impl EditorScreen {
             self.write_patch_file(&path, bytes);
         }
         self.persist_and_recompose(files);
+        self.saved_league = Some(self.league_form.clone());
         self.status_message = Some((t.text("editor-status-league-saved", None), false));
     }
 
@@ -1095,6 +1098,7 @@ impl EditorScreen {
             self.write_patch_file(&path, bytes);
         }
         self.persist_and_recompose(files);
+        self.saved_state_league = Some(self.state_league_form.clone());
         self.status_message = Some((t.text("editor-status-state-league-saved", None), false));
     }
 

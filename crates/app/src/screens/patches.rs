@@ -13,6 +13,7 @@ use crate::game_files::GameFiles;
 use crate::patches::download::{DownloadError, Phase};
 use crate::patches::{Library, Location, Source, Status};
 use crate::screens::menu;
+use crate::screens::side_menu;
 use crate::theme;
 use crate::screens::controls;
 
@@ -160,7 +161,7 @@ impl PatchesScreen {
         let library = &files.patches;
         let mut navigation = Navigation::Stay;
         menu::page(ui, 680.0, |ui| {
-            if menu::header(ui, t, &t.text("patches-title", None), &t.text("patches-subtitle", None), true) {
+            if menu::header(ui, t, &t.text("patches-title", None), &t.text("patches-subtitle", None), !side_menu::beside(ui.ctx())) {
                 navigation = Navigation::Opening;
             }
             if self.sources(ui, t, library) {

@@ -37,8 +37,6 @@ updates-pill-available = Versão { $version } disponível
 updates-pill-downloading = Atualizando { $percent }%
 updates-pill-installed = Reiniciar para a { $version }
 updates-pill-tip = Atualizações e versões
-opening-updates = Atualizações e versões
-opening-updates-detail = Versão { $version } · atualizar ou voltar para uma versão anterior
 options-updates = Atualizações e versões
 
 # The tab "Histórico de alterações" (not in the original). Each change has its name
@@ -90,3 +88,9 @@ change-window-sizes = Tamanho das janelas
 change-window-sizes-detail = As janelas grandes têm o mesmo tamanho e os botões ficam sempre no mesmo lugar.
 change-skipped-scores = Placar ao pular
 change-skipped-scores-detail = Ao pular a partida, o placar final conta todos os gols.
+
+# The news on the opening screen
+news-title = Novidades
+news-all = Todas as versões
+news-loading = Buscando as novidades...
+news-unavailable = Não foi possível buscar as novidades. Confira sua conexão.

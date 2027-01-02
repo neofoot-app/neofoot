@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "neofoot"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "deunicode",
  "eframe",

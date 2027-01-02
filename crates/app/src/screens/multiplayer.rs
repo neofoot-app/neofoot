@@ -1,6 +1,5 @@
-//! "Multijogador" (`docs/online.md`): Modern Multiplayer v2 Hub with 4 tabs (Salas Oficiais
-//! Liga da Semana, Salas Privadas, Minhas Salas, Ranking Oficial), lightweight Official Account
-//! login (Discord / email), and a 4-step configurable room creator (supports up to 20 coaches,
+//! "Multijogador" (`docs/online.md`): Modern Multiplayer v2 Hub with 3 tabs (Salas Oficiais
+//! Liga da Semana, Salas Privadas, Minhas Salas), and a 4-step configurable room creator (supports up to 20 coaches,
 //! season limits, world vs playable club filters, random draw and create-your-own-club).
 
 use std::path::PathBuf;
@@ -18,25 +17,22 @@ use crate::format;
 use crate::game_files::GameFiles;
 use crate::glyphs;
 use crate::layout::{self, Layout};
-use crate::online::identity::{Identity, OfficialAccount};
-use crate::online::net::{self, Connection, DiscordPollReply, LeaderboardRow, Listing, OfficialCatalog, OfficialProfile, Pending};
+use crate::online::net::{self, Connection, Listing, OfficialCatalog, Pending};
 use crate::online::{Happening, Online, unix_now};
+use crate::screens::account::Account;
 use crate::screens::controls::{self, Kind};
-use crate::screens::login::{Login, LoginEvent};
 use crate::screens::crest_volume;
 use crate::screens::menu;
+use crate::screens::side_menu;
 use crate::screens::modkit::{GOLD, GREEN};
 use crate::screens::widgets;
 use crate::theme;
-
-const DISCORD_BLURPLE: Color32 = Color32::from_rgb(88, 101, 242);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HubTab {
     Official,
     Private,
     Mine,
-    Ranking,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,7 +61,6 @@ pub struct MultiplayerScreen {
     tab: HubTab,
     step: Step,
     creator_step: CreatorStep,
-    identity: Identity,
     code: String,
     password: String,
     focus_password: bool,
@@ -88,25 +83,6 @@ pub struct MultiplayerScreen {
     catalog_pending: Option<Pending<OfficialCatalog>>,
     catalog: Option<OfficialCatalog>,
     catalog_loaded: bool,
-    ranking_pending: Option<Pending<Vec<LeaderboardRow>>>,
-    ranking: Vec<LeaderboardRow>,
-    ranking_loaded: bool,
-    profile_pending: Option<Pending<OfficialProfile>>,
-    profile: Option<OfficialProfile>,
-    profile_loaded: bool,
-    /// Discord OAuth browser flow polling state
-    login: Login,
-    discord_waiting_until: f64,
-    /// Ask once for a login finished elsewhere: in the browser, "Voltar ao NeoFoot" opens the
-    /// game anew, and the tab that started the login sleeps while it is behind the others.
-    discord_check: bool,
-    discord_next_poll: f64,
-    discord_poll_pending: Option<Pending<DiscordPollReply>>,
-    /// Circular Discord avatar texture & inline nickname edit state
-    avatar_url_loaded: String,
-    avatar_pending: Option<Pending<Vec<u8>>>,
-    avatar_texture: Option<egui::TextureHandle>,
-    editing_nick: bool,
     /// Public private rooms
     rooms: Option<Pending<Vec<Listing>>>,
     listings: Vec<Listing>,
@@ -115,6 +91,8 @@ pub struct MultiplayerScreen {
     error: Option<String>,
     saves: Vec<(PathBuf, SaveMeta)>,
     auto: bool,
+    /// It was drawn once: the profile was asked for again.
+    entered: bool,
     since: f64,
 }
 
@@ -149,7 +127,6 @@ impl Default for MultiplayerScreen {
 
 impl MultiplayerScreen {
     pub fn new() -> Self {
-        let identity = Identity::load();
         MultiplayerScreen {
             tab: HubTab::Official,
             step: Step::Menu,
@@ -174,29 +151,14 @@ impl MultiplayerScreen {
             catalog_pending: None,
             catalog: None,
             catalog_loaded: false,
-            ranking_pending: None,
-            ranking: Vec::new(),
-            ranking_loaded: false,
-            profile_pending: None,
-            profile: None,
-            profile_loaded: false,
-            login: Login::default(),
-            discord_waiting_until: 0.0,
-            discord_check: true,
-            discord_next_poll: 0.0,
-            discord_poll_pending: None,
-            avatar_url_loaded: String::new(),
-            avatar_pending: None,
-            avatar_texture: None,
-            editing_nick: false,
             rooms: None,
             listings: Vec::new(),
             public_loaded: false,
             public_error: None,
             error: if net::relay_url().is_none() { Some(String::new()) } else { None },
             saves: own_saves(),
-            identity,
             auto: false,
+            entered: false,
             since: 0.0,
         }
     }
@@ -214,9 +176,6 @@ impl MultiplayerScreen {
             (_, None, Some(code)) if name.is_some() => MultiplayerScreen::with_code(&code),
             _ => return None,
         };
-        if let Some(name) = name {
-            screen.identity.name = name;
-        }
         screen.auto = true;
         Some(screen)
     }
@@ -226,6 +185,13 @@ impl MultiplayerScreen {
         let mut screen = MultiplayerScreen::new();
         screen.tab = HubTab::Private;
         screen.code = code.to_uppercase();
+        screen
+    }
+
+    /// On the rooms the player is in.
+    pub fn on_my_rooms() -> Self {
+        let mut screen = MultiplayerScreen::new();
+        screen.tab = HubTab::Mine;
         screen
     }
 
@@ -239,11 +205,16 @@ impl MultiplayerScreen {
         screen
     }
 
-    fn open_as_host(&self, ctx: &egui::Context, code: &str) -> Result<Connection, String> {
+    /// A career is about to become a room, or a room is being entered.
+    pub fn unsaved(&self) -> bool {
+        !matches!(self.step, Step::Menu)
+    }
+
+    fn open_as_host(&self, account: &mut Account, ctx: &egui::Context, code: &str) -> Result<Connection, String> {
         if self.auto {
             println!("BF_ROOM={code}");
         }
-        Connection::open(ctx, code, &self.identity.key, &self.identity.name, "", true)
+        Connection::open(ctx, code, &account.identity.key, &account.identity.name, "", true)
     }
 
     fn poll_async(&mut self, t: &Translator) {
@@ -267,138 +238,11 @@ impl MultiplayerScreen {
                 self.catalog = Some(cat);
             }
         }
-        if let Some(pending) = &self.ranking_pending
-            && let Some(result) = net::take(pending)
-        {
-            self.ranking_pending = None;
-            if let Ok(rows) = result {
-                self.ranking = rows;
-            }
-        }
-        if let Some(pending) = &self.profile_pending
-            && let Some(result) = net::take(pending)
-        {
-            self.profile_pending = None;
-            // the session is over: the password was changed on another device
-            if matches!(&result, Err(e) if e.starts_with("401")) {
-                self.identity.account = None;
-                self.identity.save();
-                self.profile = None;
-            }
-            if let Ok(prof) = result {
-                if !prof.avatar_url.is_empty()
-                    && let Some(acc) = &mut self.identity.account
-                    && acc.avatar_url != prof.avatar_url
-                {
-                    acc.avatar_url = prof.avatar_url.clone();
-                    self.identity.save();
-                }
-                self.profile = Some(prof);
-            }
-        }
-        if let Some(pending) = &self.discord_poll_pending
-            && let Some(result) = net::take(pending)
-        {
-            self.discord_poll_pending = None;
-            if let Ok(reply) = result
-                && !reply.pending
-                && !reply.token.is_empty()
-            {
-                self.identity.account = Some(OfficialAccount {
-                    id: reply.account_id,
-                    handle: reply.handle.clone(),
-                    provider: if reply.provider.is_empty() { "discord".to_owned() } else { reply.provider },
-                    token: reply.token,
-                    avatar_url: reply.avatar_url,
-                });
-                if self.identity.name.trim().is_empty() {
-                    self.identity.name = reply.handle;
-                }
-                self.identity.save();
-                self.discord_waiting_until = 0.0;
-                self.profile_loaded = false;
-            }
-        }
     }
 
-    fn poll_avatar(&mut self, ctx: &egui::Context) {
-        let desired_url = self
-            .identity
-            .account
-            .as_ref()
-            .map(|a| a.avatar_url.as_str())
-            .filter(|u| !u.is_empty())
-            .or_else(|| self.profile.as_ref().map(|p| p.avatar_url.as_str()).filter(|u| !u.is_empty()))
-            .unwrap_or("")
-            .to_owned();
-
-        if desired_url.is_empty() {
-            if !self.avatar_url_loaded.is_empty() {
-                self.avatar_url_loaded.clear();
-                self.avatar_texture = None;
-                self.avatar_pending = None;
-            }
-            return;
-        }
-
-        if desired_url != self.avatar_url_loaded && self.avatar_pending.is_none() {
-            self.avatar_url_loaded = desired_url.clone();
-            self.avatar_pending = Some(net::fetch_bytes(ctx, &desired_url));
-        }
-
-        if let Some(pending) = &self.avatar_pending
-            && let Some(result) = net::take(pending)
-        {
-            self.avatar_pending = None;
-            if let Ok(bytes) = result
-                && let Some(img) = decode_circular_avatar(&bytes, 88)
-            {
-                self.avatar_texture = Some(ctx.load_texture("discord-avatar", img, egui::TextureOptions::LINEAR));
-            }
-        }
-    }
-
-    fn start_discord_login(&mut self, ctx: &egui::Context) {
-        if let Some(url) = net::discord_auth_url(&self.identity.key) {
-            ctx.open_url(egui::OpenUrl::new_tab(url));
-            let now = crate::online::clock();
-            self.discord_waiting_until = now + 180.0;
-            self.discord_next_poll = now + 1.5;
-            self.discord_poll_pending = None;
-        }
-    }
-
-    fn tick_discord_poll(&mut self, ctx: &egui::Context) {
-        if self.identity.account.is_some() {
-            return;
-        }
-        let now = crate::online::clock();
-        if self.discord_waiting_until > 0.0 {
-            if now >= self.discord_waiting_until {
-                self.discord_waiting_until = 0.0;
-                self.discord_check = true;
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(500));
-            }
-        }
-        let due = self.discord_check || (self.discord_waiting_until > 0.0 && now >= self.discord_next_poll);
-        if self.discord_poll_pending.is_none() && due {
-            self.discord_check = false;
-            self.discord_next_poll = now + 1.5;
-            // another tab of the game may have taken the login
-            if let Some(account) = Identity::load().account {
-                self.identity.account = Some(account);
-                self.discord_waiting_until = 0.0;
-                self.profile_loaded = false;
-                return;
-            }
-            self.discord_poll_pending = net::poll_discord_auth(ctx, &self.identity.key);
-        }
-    }
-
-    pub fn show(&mut self, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) -> Navigation {
+    pub fn show(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) -> Navigation {
         let mut navigation = Navigation::Stay;
-        if !self.login.open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             match self.step {
                 Step::Menu => return Navigation::Opening,
                 Step::Settings(_) => self.step = Step::Menu,
@@ -408,25 +252,12 @@ impl MultiplayerScreen {
             }
         }
 
+        if !std::mem::replace(&mut self.entered, true) {
+            account.refresh();
+        }
         self.poll_async(t);
-        self.tick_discord_poll(ui.ctx());
-        self.poll_avatar(ui.ctx());
 
         let ctx = ui.ctx().clone();
-        match self.login.show(&ctx, t, self.identity.name.trim()) {
-            Some(LoginEvent::Discord) => self.start_discord_login(&ctx),
-            Some(LoginEvent::Account(account)) => {
-                if self.identity.name.trim().is_empty() {
-                    self.identity.name = account.handle.clone();
-                }
-                self.identity.account = Some(account);
-                self.identity.save();
-                self.discord_waiting_until = 0.0;
-                self.discord_poll_pending = None;
-                self.profile_loaded = false;
-            }
-            None => {}
-        }
         let step = std::mem::replace(&mut self.step, Step::Menu);
         self.step = match step {
             Step::Creating(career, pending) => match net::take(&pending) {
@@ -435,12 +266,12 @@ impl MultiplayerScreen {
                     Step::Settings(career)
                 }
                 None => Step::Creating(career, pending),
-                Some(Ok(code)) => match self.open_as_host(&ctx, &code) {
+                Some(Ok(code)) => match self.open_as_host(account, &ctx, &code) {
                     Ok(conn) => {
                         let rules = self.build_rules();
-                        let host = crate::online::host_session_with_rules(&career, &self.identity.key, &self.identity.name, self.title.trim(), rules);
+                        let host = crate::online::host_session_with_rules(&career, &account.identity.key, &account.identity.name, self.title.trim(), rules);
                         let mut online = Online::hosting(conn, host, code, self.title.trim().to_owned(), self.listed);
-                        online.identity = self.identity.clone();
+                        online.identity = account.identity.clone();
                         self.since = crate::online::clock();
                         Step::Hosting(career, Box::new(online))
                     }
@@ -461,7 +292,7 @@ impl MultiplayerScreen {
                 }
                 None => Step::JoiningOfficial(pending),
                 Some(Ok(code)) => {
-                    self.enter(&ctx, &code, "", None, t);
+                    self.enter(account, &ctx, &code, "", None, t);
                     std::mem::replace(&mut self.step, Step::Menu)
                 }
                 Some(Err(e)) => {
@@ -482,7 +313,7 @@ impl MultiplayerScreen {
                     };
                     career.online = id.map(|id| online.meta(&id));
                     career.me = career.my_coach();
-                    self.identity.remember(&online.code, &online.title);
+                    account.identity.remember(&online.code, &online.title);
                     let _ = career.save_in_background();
                     navigation = Navigation::OpenOnline(career, online);
                     Step::Menu
@@ -506,7 +337,7 @@ impl MultiplayerScreen {
                 let started = matches!(&online.side, crate::online::Side::Player(p) if p.started());
                 if let Some(career) = next.or_else(|| if started { copy.take() } else { None }) {
                     let title = online.room().map(|r: &RoomState| r.name.clone()).unwrap_or_default();
-                    self.identity.remember(&online.code, &title);
+                    account.identity.remember(&online.code, &title);
                     navigation = Navigation::OpenOnline(career, online);
                     Step::Menu
                 } else if self.error.is_some() {
@@ -526,7 +357,7 @@ impl MultiplayerScreen {
 
         menu::page(ui, max_width, |ui| {
             let step_menu = matches!(self.step, Step::Menu);
-            if menu::header(ui, t, &t.text("online-title", None), &t.text("online-subtitle", None), true) {
+            if menu::header(ui, t, &t.text("online-title", None), &t.text("online-subtitle", None), !(step_menu && side_menu::beside(ui.ctx()))) {
                 if step_menu {
                     navigation = Navigation::Opening;
                 } else {
@@ -542,15 +373,15 @@ impl MultiplayerScreen {
             }
             match &self.step {
                 Step::Menu => {
-                    if self.auto && self.code.len() == 6 && self.named() && self.error.is_none() {
+                    if self.auto && self.code.len() == 6 && account.named() && self.error.is_none() {
                         self.auto = false;
                         let code = self.code.clone();
-                        self.enter(&ctx, &code, "", None, t);
+                        self.enter(account, &ctx, &code, "", None, t);
                         return;
                     }
                 }
                 Step::Settings(_) => {
-                    self.settings_wizard(ui, t, &ctx);
+                    self.settings_wizard(account, ui, t, &ctx);
                     return;
                 }
                 Step::Creating(..) | Step::JoiningOfficial(..) | Step::Hosting(..) | Step::Joining(..) => {
@@ -559,37 +390,33 @@ impl MultiplayerScreen {
                 }
             }
 
-            self.identity_and_account_bar(ui, t);
+            self.name_bar(ui, t, account);
             ui.add_space(12.0);
 
             let tab_labels = [
                 t.text("online-hub-official", None),
                 t.text("online-hub-private", None),
                 t.text("online-hub-mine", None),
-                t.text("online-hub-ranking", None),
             ];
             let active = match self.tab {
                 HubTab::Official => 0,
                 HubTab::Private => 1,
                 HubTab::Mine => 2,
-                HubTab::Ranking => 3,
             };
             if let Some(picked) = controls::segmented(ui, &tab_labels, active) {
                 self.tab = match picked {
                     0 => HubTab::Official,
                     1 => HubTab::Private,
-                    2 => HubTab::Mine,
-                    _ => HubTab::Ranking,
+                    _ => HubTab::Mine,
                 };
                 self.error = None;
             }
             ui.add_space(14.0);
 
             match self.tab {
-                HubTab::Official => self.official_tab(ui, t, &ctx, files, modern),
-                HubTab::Private => self.private_tab(ui, t, &ctx, files, &mut navigation),
-                HubTab::Mine => self.mine_tab(ui, t, &ctx, files),
-                HubTab::Ranking => self.ranking_tab(ui, t, &ctx),
+                HubTab::Official => self.official_tab(account, ui, t, &ctx, files, modern),
+                HubTab::Private => self.private_tab(account, ui, t, &ctx, files, &mut navigation),
+                HubTab::Mine => self.mine_tab(account, ui, t, &ctx, files),
             }
             ui.add_space(28.0);
         });
@@ -604,16 +431,9 @@ impl MultiplayerScreen {
         };
     }
 
-    fn identity_and_account_bar(&mut self, ui: &mut egui::Ui, t: &Translator) {
-        let named = self.named();
-        let authed = self.identity.account.is_some();
-        let border = if authed {
-            theme::BORDER
-        } else if named {
-            DISCORD_BLURPLE.gamma_multiply(0.45)
-        } else {
-            theme::WARN.gamma_multiply(0.55)
-        };
+    /// Who the player is in the rooms: the name, and the account of the opening screen if there is one.
+    fn name_bar(&self, ui: &mut egui::Ui, t: &Translator, account: &mut Account) {
+        let border = if account.named() { theme::BORDER } else { theme::WARN.gamma_multiply(0.55) };
         egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(Stroke::new(1.0, border))
@@ -621,114 +441,40 @@ impl MultiplayerScreen {
             .inner_margin(egui::Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if let Some(acc) = self.identity.account.clone() {
-                    let active_count = self.profile.as_ref().map_or(0, |p| p.active_rooms.len());
-                    let score = self.profile.as_ref().map_or(0, |p| p.score);
-                    let titles = self.profile.as_ref().map_or(0, |p| p.titles);
-                    ui.horizontal(|ui| {
-                        // Circular Discord avatar photo with ring & online indicator
-                        let (avatar_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::hover());
-                        paint_avatar(ui, avatar_rect, self.avatar_texture.as_ref(), &acc.handle, true);
-                        ui.add_space(10.0);
-
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.horizontal(|ui| {
-                                let display_name = if self.identity.name.trim().is_empty() { &acc.handle } else { self.identity.name.trim() };
-                                ui.label(RichText::new(display_name).font(theme::bold(15.0)).color(Color32::WHITE));
-                                if acc.provider == "email" {
-                                    pill(ui, &t.text("login-email", None), theme::TEXT_BLUE);
-                                } else {
-                                    icon_pill(ui, glyphs::DISCORD, "Discord", DISCORD_BLURPLE);
-                                }
-                            });
-                            let stats = format!("Salas ativas: {active_count}/4  ·  {score} pts  ·  {titles} título(s)");
-                            ui.label(RichText::new(stats).font(theme::regular(11.5)).color(theme::MUTED));
-                        });
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if controls::compact_button(ui, &t.text("online-hub-logout", None), Kind::Secondary, true).clicked() {
-                                self.identity.account = None;
-                                self.identity.save();
-                                self.profile = None;
-                                self.avatar_texture = None;
-                                self.avatar_url_loaded.clear();
-                                self.editing_nick = false;
-                            }
-                            let nick_label = if self.editing_nick { "Concluir" } else { "Apelido" };
-                            if controls::compact_button(ui, nick_label, Kind::Secondary, true).clicked() {
-                                self.editing_nick = !self.editing_nick;
-                            }
-                        });
-                    });
-
-                    if self.editing_nick {
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Nome exibido nas salas:").font(theme::regular(12.0)).color(theme::MUTED));
-                            let edit = egui::TextEdit::singleline(&mut self.identity.name)
-                                .desired_width(200.0)
-                                .char_limit(24)
-                                .font(theme::regular(13.0))
-                                .margin(vec2(10.0, 5.0))
-                                .hint_text(t.text("online-your-name-hint", None));
-                            let response = ui.add(edit);
-                            if response.lost_focus() || response.changed() {
-                                self.identity.save();
-                            }
-                        });
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        let (avatar_rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), egui::Sense::hover());
-                        paint_avatar(ui, avatar_rect, None, &self.identity.name, false);
-                        ui.add_space(10.0);
-
-                        let edit = egui::TextEdit::singleline(&mut self.identity.name)
-                            .desired_width(190.0)
-                            .char_limit(24)
-                            .font(theme::regular(13.0))
-                            .margin(vec2(10.0, 6.0))
-                            .hint_text(t.text("online-your-name-hint", None));
-                        let response = ui.add(edit);
-                        if response.lost_focus() || response.changed() {
-                            self.identity.save();
+                ui.horizontal(|ui| {
+                    account.avatar(ui, 40.0);
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(t.text("online-your-name", None)).font(theme::bold(13.0)).color(theme::MUTED));
+                    account.name_field(ui, t);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if side_menu::beside(ui.ctx()) {
+                            // the account is at the top right corner
+                        } else if account.waiting() {
+                            account.waiting_controls(ui, t);
+                        } else if account.identity.account.is_some() {
+                            ui.label(RichText::new(t.text("online-account-connected", None)).font(theme::regular(11.5)).color(theme::MUTED));
                         }
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.discord_waiting_until > 0.0 {
-                                if controls::compact_button(ui, &t.text("dialog-cancel", None), Kind::Secondary, true).clicked() {
-                                    self.discord_waiting_until = 0.0;
-                                    self.discord_poll_pending = None;
-                                }
-                                pill(ui, &t.text("online-hub-discord-waiting", None), GOLD);
-                            } else if net::relay_url().is_some() && controls::button(ui, &t.text("login-title", None), Kind::Primary, true).clicked() {
-                                self.login.open();
-                            }
-                        });
                     });
+                });
+                let note = if !account.named() {
+                    Some(("online-your-name-required", theme::WARN))
+                } else if account.identity.account.is_none() && self.tab == HubTab::Official && matches!(self.step, Step::Menu) {
+                    Some(("online-hub-login-required", theme::MUTED))
+                } else {
+                    None
+                };
+                if let Some((key, color)) = note {
                     ui.add_space(6.0);
-                    let (note, color) = if named {
-                        (t.text("online-hub-login-required", None), theme::MUTED)
-                    } else {
-                        (t.text("online-your-name-required", None), theme::WARN)
-                    };
-                    ui.add(egui::Label::new(RichText::new(note).font(theme::regular(11.5)).color(color)).wrap());
+                    ui.add(egui::Label::new(RichText::new(t.text(key, None)).font(theme::regular(11.5)).color(color)).wrap());
                 }
             });
     }
 
     /// Tab 1: Salas Oficiais (Liga da Semana + Liga Diária + Relâmpago).
-    fn official_tab(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles, _modern: bool) {
+    fn official_tab(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles, _modern: bool) {
         if !self.catalog_loaded && !self.auto {
             self.catalog_loaded = true;
             self.catalog_pending = net::official_catalog(ctx);
-        }
-        if !self.profile_loaded
-            && let Some(acc) = &self.identity.account
-        {
-            self.profile_loaded = true;
-            self.profile_pending = net::official_profile(ctx, &acc.token);
         }
 
         let catalog = self.catalog.clone().unwrap_or_else(|| OfficialCatalog {
@@ -810,8 +556,8 @@ impl MultiplayerScreen {
 
         ui.add_space(14.0);
 
-        let authed = self.identity.account.is_some();
-        let can_join = authed && self.named();
+        let authed = account.identity.account.is_some();
+        let can_join = authed && account.named();
         let mut join_format: Option<&'static str> = None;
         let mut join_code: Option<String> = None;
         let mut ask_login = false;
@@ -860,11 +606,11 @@ impl MultiplayerScreen {
         official_rules_guide(ui);
 
         if ask_login {
-            self.login.open();
+            account.open_login();
         } else if let Some(code) = join_code {
-            self.enter(ctx, &code, "", None, t);
+            self.enter(account, ctx, &code, "", None, t);
         } else if let Some(fmt) = join_format
-            && let Some(acc) = self.identity.account.clone()
+            && let Some(acc) = account.identity.account.clone()
         {
             match net::join_official(ctx, &acc.token, fmt, self.official_create_club) {
                 Ok(pending) => {
@@ -878,31 +624,25 @@ impl MultiplayerScreen {
     }
 
     /// Tab 2: Salas Privadas (código + salas públicas + criar nova ou abrir carreira salva).
-    fn private_tab(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles, navigation: &mut Navigation) {
+    fn private_tab(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles, navigation: &mut Navigation) {
         if !self.public_loaded && !self.auto {
             self.public_loaded = true;
             self.rooms = net::list_rooms(ctx);
         }
-        self.join_by_code(ui, t, ctx);
+        self.join_by_code(account, ui, t, ctx);
         ui.add_space(12.0);
-        if menu::row(ui, menu::Glyph::Ball, &t.text("online-new-game", None), &t.text("online-new-game-detail", None), true, self.named()).clicked() {
+        if menu::row(ui, menu::Glyph::Ball, &t.text("online-new-game", None), &t.text("online-new-game-detail", None), true, account.named()).clicked() {
             *navigation = Navigation::NewOnlineGame;
         }
         ui.add_space(12.0);
-        self.public_rooms(ui, t, ctx);
+        self.public_rooms(account, ui, t, ctx);
         ui.add_space(12.0);
-        self.host_saved_panel(ui, t, files);
+        self.host_saved_panel(account, ui, t, files);
     }
 
     /// Tab 3: Minhas Salas (salas oficiais ativas + cópias salvas locais).
-    fn mine_tab(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles) {
-        if !self.profile_loaded
-            && let Some(acc) = &self.identity.account
-        {
-            self.profile_loaded = true;
-            self.profile_pending = net::official_profile(ctx, &acc.token);
-        }
-        if let Some(prof) = self.profile.clone() {
+    fn mine_tab(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles) {
+        if let Some(prof) = account.profile.clone() {
             menu::panel().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 menu::panel_title(ui, &t.text("online-hub-official", None), |ui| {
@@ -915,96 +655,19 @@ impl MultiplayerScreen {
                     let mut never = false;
                     for room in &prof.active_rooms {
                         let accent = if room.format == "lightning" { theme::ACCENT } else { GOLD };
-                        if let Some(code) = official_room_row(ui, room, accent, true, self.named(), t, &mut never) {
+                        if let Some(code) = official_room_row(ui, room, accent, true, account.named(), t, &mut never) {
                             enter_code = Some(code);
                         }
                         ui.add_space(6.0);
                     }
                     if let Some(code) = enter_code {
-                        self.enter(ctx, &code, "", None, t);
+                        self.enter(account, ctx, &code, "", None, t);
                     }
                 }
             });
             ui.add_space(12.0);
         }
-        self.room_copies(ui, t, ctx, files);
-    }
-
-    /// Tab 4: Ranking Oficial + Sala de Troféus.
-    fn ranking_tab(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
-        if !self.ranking_loaded && !self.auto {
-            self.ranking_loaded = true;
-            self.ranking_pending = net::official_ranking(ctx);
-        }
-        menu::panel().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            menu::panel_title(ui, &t.text("online-hub-ranking", None), |ui| {
-                if icon_compact_button(ui, glyphs::REFRESH, &t.text("online-refresh", None), self.ranking_pending.is_none()).clicked() {
-                    self.ranking_pending = net::official_ranking(ctx);
-                }
-            });
-            ui.label(RichText::new("Pontuação ponderada pela expectativa do clube: vencer com time menor vale mais pontos.").font(theme::regular(12.0)).color(theme::MUTED));
-            ui.add_space(8.0);
-            if self.ranking.is_empty() {
-                ui.label(RichText::new("O ranking oficial será preenchido assim que as primeiras Salas Oficiais concluírem suas temporadas.").font(theme::regular(12.5)).color(theme::MUTED));
-            } else {
-                egui::ScrollArea::vertical().id_salt("official-ranking-list").max_height(320.0).show(ui, |ui| {
-                    for row in &self.ranking {
-                        card_frame().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let rank_color = match row.rank {
-                                    1 => GOLD,
-                                    2 => Color32::from_rgb(200, 208, 220),
-                                    3 => Color32::from_rgb(205, 138, 82),
-                                    _ => theme::MUTED,
-                                };
-                                ui.label(RichText::new(format!("#{}", row.rank)).font(theme::bold(14.0)).color(rank_color));
-                                ui.add_space(8.0);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&row.handle).font(theme::bold(13.5)).color(theme::TEXT));
-                                    ui.label(
-                                        RichText::new(format!("{} · {} títulos · {} salas", row.best_club, row.titles, row.rooms_played))
-                                            .font(theme::regular(11.5))
-                                            .color(theme::MUTED),
-                                    );
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    pill(ui, &format!("{} pts", row.score), GOLD);
-                                });
-                            });
-                        });
-                        ui.add_space(5.0);
-                    }
-                });
-            }
-        });
-
-        if let Some(prof) = &self.profile
-            && !prof.trophies.is_empty()
-        {
-            ui.add_space(12.0);
-            menu::panel().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                menu::panel_title(ui, "Sua sala de troféus", |ui| {
-                    pill(ui, &format!("{} títulos", prof.titles), GOLD);
-                });
-                for tr in &prof.trophies {
-                    card_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            pill(ui, &format!("#{}", tr.position), if tr.position == 1 { GOLD } else { theme::ACCENT });
-                            ui.label(RichText::new(format!("{} · {}", tr.league_name, tr.club_name)).font(theme::bold(13.0)));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(format!("+{} pts", tr.score)).font(theme::bold(12.5)).color(GREEN));
-                            });
-                        });
-                    });
-                    ui.add_space(4.0);
-                }
-            });
-        }
-        ui.add_space(14.0);
-        official_rules_guide(ui);
+        self.room_copies(account, ui, t, ctx, files);
     }
 
     fn build_rules(&self) -> RoomRules {
@@ -1035,7 +698,7 @@ impl MultiplayerScreen {
     }
 
     /// 4-step Modern room creator (`Formato -> Mundo e Clubes -> Limites -> Revisão`).
-    fn settings_wizard(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
+    fn settings_wizard(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
         let career_summary = if let Step::Settings(career) = &self.step {
             let club = career.human_club().map(|c| career.world.club(c).name.clone()).unwrap_or_default();
             let coach = career.my_coach().map(|c| career.world.coach(c).name.clone()).unwrap_or_default();
@@ -1044,8 +707,8 @@ impl MultiplayerScreen {
         } else {
             None
         };
-        if !self.named() {
-            self.identity_and_account_bar(ui, t);
+        if !account.named() {
+            self.name_bar(ui, t, account);
             ui.add_space(12.0);
         }
 
@@ -1242,7 +905,7 @@ impl MultiplayerScreen {
             }
 
             ui.add_space(16.0);
-            let ready = !self.title.trim().is_empty() && self.named();
+            let ready = !self.title.trim().is_empty() && account.named();
             ui.horizontal(|ui| {
                 if self.creator_step == CreatorStep::Review || self.auto {
                     if controls::button(ui, &t.text("online-open-room", None), Kind::Primary, ready).clicked() || (self.auto && ready) {
@@ -1280,7 +943,7 @@ impl MultiplayerScreen {
                 RoomFormat::Private { .. } => "private",
             };
             let request = net::RoomRequest {
-                key: self.identity.key.clone(),
+                key: account.identity.key.clone(),
                 code: career.online.as_ref().map(|o| o.code.clone()).unwrap_or_default(),
                 title: self.title.trim().to_owned(),
                 listed: self.listed,
@@ -1342,11 +1005,7 @@ impl MultiplayerScreen {
         crate::online::clock() - self.since
     }
 
-    fn named(&self) -> bool {
-        !self.identity.name.trim().is_empty()
-    }
-
-    fn join_by_code(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
+    fn join_by_code(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
         menu::panel().show(ui, |ui| {
             let inner = ui.available_width();
             ui.set_width(inner);
@@ -1358,7 +1017,7 @@ impl MultiplayerScreen {
             let gap = 8.0;
             let pw_w = (inner - code_w - btn_w - gap * 2.0).max(120.0);
             let mut submit = false;
-            let ready = self.code.trim().len() == 6 && self.named();
+            let ready = self.code.trim().len() == 6 && account.named();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 let code_resp = ui.add(
@@ -1403,12 +1062,12 @@ impl MultiplayerScreen {
                 let code = self.code.trim().to_uppercase();
                 let password = self.password.clone();
                 self.password_prompt = None;
-                self.enter(ctx, &code, &password, None, t);
+                self.enter(account, ctx, &code, &password, None, t);
             }
         });
     }
 
-    fn room_copies(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles) {
+    fn room_copies(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context, files: &GameFiles) {
         let copies: Vec<(PathBuf, SaveMeta)> = self.saves.iter().filter(|(_, m)| m.online.as_ref().is_some_and(|o| o.copy)).cloned().collect();
         menu::panel().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1436,7 +1095,7 @@ impl MultiplayerScreen {
                             ui.label(RichText::new(&detail).font(theme::regular(12.0)).color(theme::MUTED));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if controls::compact_button(ui, &t.text("online-rejoin", None), Kind::Primary, self.named()).clicked() {
+                            if controls::compact_button(ui, &t.text("online-rejoin", None), Kind::Primary, account.named()).clicked() {
                                 let career = Career::open(path, files).ok().map(Box::new);
                                 enter_copy = Some((o.code.clone(), career));
                             }
@@ -1452,7 +1111,7 @@ impl MultiplayerScreen {
             }
             if let Some((code, career)) = enter_copy {
                 let password = self.password.clone();
-                self.enter(ctx, &code, &password, career, t);
+                self.enter(account, ctx, &code, &password, career, t);
             }
             if let Some(path) = duplicate_path {
                 match duplicate_as_solo(&path, files) {
@@ -1466,7 +1125,7 @@ impl MultiplayerScreen {
         });
     }
 
-    fn public_rooms(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
+    fn public_rooms(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
         let loading = self.rooms.is_some();
         let count = self.listings.len();
         menu::panel().show(ui, |ui| {
@@ -1545,7 +1204,7 @@ impl MultiplayerScreen {
                             ui.label(RichText::new(&meta_line).font(theme::regular(12.0)).color(if same { theme::MUTED } else { theme::TEXT_RED }));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if controls::compact_button(ui, &t.text("online-enter", None), Kind::Primary, same && self.named()).clicked() {
+                            if controls::compact_button(ui, &t.text("online-enter", None), Kind::Primary, same && account.named()).clicked() {
                                 chosen = Some((room.code.clone(), room.password));
                             }
                         });
@@ -1560,13 +1219,13 @@ impl MultiplayerScreen {
                 } else {
                     let password = self.password.clone();
                     self.password_prompt = None;
-                    self.enter(ctx, &code, &password, None, t);
+                    self.enter(account, ctx, &code, &password, None, t);
                 }
             }
         });
     }
 
-    fn host_saved_panel(&mut self, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) {
+    fn host_saved_panel(&mut self, account: &mut Account, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) {
         let saves: Vec<(PathBuf, SaveMeta)> = self.saves.iter().filter(|(_, m)| is_own_career(m)).cloned().collect();
         let count = saves.len();
         menu::panel().show(ui, |ui| {
@@ -1581,7 +1240,7 @@ impl MultiplayerScreen {
                 ui.label(RichText::new(t.text("online-host-saved-empty", None)).font(theme::regular(12.5)).color(theme::MUTED));
                 return;
             }
-            let named = self.named();
+            let named = account.named();
             let mut opened: Option<PathBuf> = None;
             let open_action = t.text("online-host-open-action", None);
             let online_badge = t.text("online-host-online-badge", None);
@@ -1623,13 +1282,13 @@ impl MultiplayerScreen {
         });
     }
 
-    fn enter(&mut self, ctx: &egui::Context, code: &str, password: &str, copy: Option<Box<Career>>, t: &Translator) {
-        match Connection::open(ctx, code, &self.identity.key, &self.identity.name, password, false) {
+    fn enter(&mut self, account: &mut Account, ctx: &egui::Context, code: &str, password: &str, copy: Option<Box<Career>>, t: &Translator) {
+        match Connection::open(ctx, code, &account.identity.key, &account.identity.name, password, false) {
             Ok(conn) => {
-                let account_id = self.identity.account.as_ref().map(|a| a.id.clone());
-                let player = Player::new(self.identity.key.clone(), self.identity.name.trim().to_owned()).with_account(account_id);
+                let account_id = account.identity.account.as_ref().map(|a| a.id.clone());
+                let player = Player::new(account.identity.key.clone(), account.identity.name.trim().to_owned()).with_account(account_id);
                 let mut online = Online::joining(conn, player, code.to_owned());
-                online.identity = self.identity.clone();
+                online.identity = account.identity.clone();
                 online.password = password.to_owned();
                 self.error = None;
                 self.since = crate::online::clock();
@@ -1640,7 +1299,7 @@ impl MultiplayerScreen {
     }
 }
 
-fn official_rules_guide(ui: &mut egui::Ui) {
+pub(super) fn official_rules_guide(ui: &mut egui::Ui) {
     egui::Frame::new()
         .fill(theme::PANEL)
         .stroke(Stroke::new(1.0, theme::BORDER))
@@ -1708,70 +1367,6 @@ fn official_rules_guide(ui: &mut egui::Ui) {
 fn guide_item(ui: &mut egui::Ui, heading: &str, body: &str) {
     ui.label(RichText::new(heading).font(theme::bold(12.5)).color(theme::TEXT));
     ui.add(egui::Label::new(RichText::new(body).font(theme::regular(11.5)).color(theme::MUTED)).wrap());
-}
-
-fn decode_circular_avatar(bytes: &[u8], size: u32) -> Option<egui::ColorImage> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let side = img.width().min(img.height());
-    let x = (img.width() - side) / 2;
-    let y = (img.height() - side) / 2;
-    let cropped = img.crop_imm(x, y, side, side).resize_exact(size, size, image::imageops::FilterType::Lanczos3);
-    let mut rgba = cropped.to_rgba8();
-    let center = (size as f32 - 1.0) * 0.5;
-    let radius = size as f32 * 0.5;
-    for (px, py, pixel) in rgba.enumerate_pixels_mut() {
-        let dx = px as f32 - center;
-        let dy = py as f32 - center;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist >= radius {
-            pixel.0[3] = 0;
-        } else if dist > radius - 1.2 {
-            let cov = (radius - dist) / 1.2;
-            pixel.0[3] = ((pixel.0[3] as f32) * cov).round() as u8;
-        }
-    }
-    Some(egui::ColorImage::from_rgba_unmultiplied([size as usize, size as usize], rgba.as_raw()))
-}
-
-fn paint_avatar(ui: &egui::Ui, rect: egui::Rect, texture: Option<&egui::TextureHandle>, name: &str, online: bool) {
-    let p = ui.painter();
-    let center = rect.center();
-    let r = rect.width().min(rect.height()) * 0.5;
-    if let Some(tex) = texture {
-        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        p.image(tex.id(), rect, uv, Color32::WHITE);
-    } else {
-        let fill = if online { DISCORD_BLURPLE.gamma_multiply(0.32) } else { theme::CARD };
-        p.circle_filled(center, r, fill);
-        let initial = name.trim().chars().next().unwrap_or('?').to_uppercase().to_string();
-        let galley = p.layout_no_wrap(initial, theme::bold(r * 0.85), Color32::WHITE);
-        p.galley(center - galley.size() * 0.5, galley, Color32::WHITE);
-    }
-    let ring = if online { GOLD.gamma_multiply(0.75) } else { theme::BORDER };
-    p.circle_stroke(center, r, Stroke::new(1.5, ring));
-    if online {
-        let dot_center = egui::pos2(rect.right() - 5.0, rect.bottom() - 5.0);
-        p.circle_filled(dot_center, 5.5, theme::PANEL);
-        p.circle_filled(dot_center, 3.8, GREEN);
-    }
-}
-
-pub fn discord_cta_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::bold(13.0), Color32::WHITE);
-    let icon = 15.0;
-    let size = vec2(galley.size().x + icon + 8.0 + 24.0, 32.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if response.hovered() {
-        Color32::from_rgb(106, 118, 252)
-    } else {
-        DISCORD_BLURPLE
-    };
-    let p = ui.painter();
-    p.rect_filled(rect, 8.0, fill);
-    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 12.0, rect.center().y - icon * 0.5), vec2(icon, icon));
-    widgets::paint_glyph(p, icon_rect, glyphs::DISCORD, Color32::WHITE);
-    p.galley(egui::pos2(icon_rect.right() + 7.0, rect.center().y - galley.size().y * 0.5), galley, Color32::WHITE);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn accent_action_button(ui: &mut egui::Ui, label: &str, accent: Color32, dark_text: bool, enabled: bool) -> egui::Response {
@@ -2100,7 +1695,7 @@ fn default_title(career: &Career) -> String {
 
 fn duplicate_as_solo(path: &std::path::Path, files: &GameFiles) -> Result<(), String> {
     let mut career = Career::open(path, files).map_err(|e| format!("{e:?}"))?;
-    let key = Identity::load().key;
+    let key = crate::online::identity::Identity::load().key;
     let mine = career.online.as_ref().and_then(|o| o.members.iter().find(|m| m.key == key)).and_then(|m| m.coach).map(neofoot_model::ids::CoachId);
     if let Some(mine) = mine {
         let humans = &mut career.world.game.human_coaches;

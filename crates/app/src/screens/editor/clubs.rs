@@ -18,7 +18,7 @@ use crate::theme;
 
 use super::generator::{draw_person_name, generate_player, generate_squad};
 use super::graphics::{crest_png, format_hex_color, kit_png, parse_hex_color};
-use super::{
+use super::{ fields,
     ClubFilter, ClubForm, EditorScreen, ImageSlot, PlayerModal, SquadTab, TransferModal,
     country_label, position_color, position_label, side_label, state_label, trait_label,
 };
@@ -34,7 +34,7 @@ impl EditorScreen {
         let avail_h = ui.available_height();
         let wide = total >= 860.0;
         if wide {
-            let sidebar_w = 280.0;
+            let sidebar_w = if total < 1000.0 { 236.0 } else { 280.0 };
             let gap = 12.0;
             let detail_w = (total - sidebar_w - gap).max(380.0);
             ui.horizontal_top(|ui| {
@@ -402,6 +402,7 @@ impl EditorScreen {
 
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width());
+                let room = ui.available_width();
                 ui.horizontal(|ui| {
                     // Club colors preview banner
                     let fg = parse_hex_color(&self.club_form.color1).unwrap_or(Color32::WHITE);
@@ -412,7 +413,8 @@ impl EditorScreen {
                         .corner_radius(8)
                         .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
-                            ui.set_max_width(175.0);
+                            // beside the button, in what a small window leaves
+                            ui.set_max_width((room - 206.0).clamp(46.0, 175.0));
                             let preview_name = if self.club_form.name.trim().is_empty() {
                                 t.text("editor-club-preview-placeholder", None)
                             } else {
@@ -449,7 +451,7 @@ impl EditorScreen {
         ui.add_space(8.0);
 
         // Form Grid: Row 1 (Name, Slug if new, Country, State)
-        ui.columns(if is_new { 4 } else { 3 }, |cols| {
+        fields(ui, if is_new { 4 } else { 3 }, |cols| {
             cols[0].vertical(|ui| {
                 menu::field_label(ui, &t.text("editor-field-club-name", None));
                 let changed = full_text_edit(ui, &mut self.club_form.name).changed();
@@ -506,7 +508,7 @@ impl EditorScreen {
         ui.add_space(6.0);
 
         // Form Grid: Row 2 (Level, Reputation, Color 1, Color 2)
-        ui.columns(4, |cols| {
+        fields(ui, 4, |cols| {
             cols[0].vertical(|ui| {
                 menu::field_label(ui, &t.text("editor-field-level", None));
                 ui.horizontal(|ui| {
@@ -549,7 +551,7 @@ impl EditorScreen {
         ui.add_space(6.0);
 
         // Form Grid: Row 3 (Stadium Name, Capacity, Coach Name, Coach Country)
-        ui.columns(4, |cols| {
+        fields(ui, 4, |cols| {
             cols[0].vertical(|ui| {
                 menu::field_label(ui, &t.text("editor-field-stadium", None));
                 full_text_edit(ui, &mut self.club_form.stadium_name);
@@ -577,7 +579,7 @@ impl EditorScreen {
                         egui::TextEdit::singleline(&mut self.club_form.coach_name)
                             .desired_width((ui.available_width() - 56.0).max(40.0)),
                     );
-                    if controls::stepper(ui, "🎲", true)
+                    if controls::stepper(ui, crate::glyphs::DICE, true)
                         .on_hover_text(t.text("editor-draw-random-name", None))
                         .clicked()
                     {
@@ -751,6 +753,40 @@ impl EditorScreen {
         );
     }
 
+    fn squad_buttons(&mut self, ui: &mut egui::Ui, t: &Translator, files: &GameFiles, club_id: &str, youth: bool, empty: bool) {
+        if controls::button(
+            ui,
+            &t.text("editor-player-add", None),
+            controls::Kind::Primary,
+            true,
+        )
+        .clicked()
+        {
+            self.open_add_player_modal(club_id, youth);
+        }
+        if controls::button(
+            ui,
+            &t.text("editor-squad-generate", None),
+            controls::Kind::Secondary,
+            true,
+        )
+        .on_hover_text(t.text("editor-squad-generate-hint", None))
+        .clicked()
+        {
+            self.generate_club_squad(club_id, youth, t, files);
+        }
+        if controls::button(
+            ui,
+            &t.text("editor-squad-auto-starters", None),
+            controls::Kind::Secondary,
+            !empty,
+        )
+        .clicked()
+        {
+            self.auto_pick_starters(club_id, youth, t, files);
+        }
+    }
+
     fn club_squad_panel(&mut self, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) {
         let Some(club_id) = self.selected_club.clone() else { return };
         let youth = self.squad_tab == SquadTab::Youth;
@@ -762,6 +798,9 @@ impl EditorScreen {
             (main.len(), yth.len(), list)
         };
         let starters_count = players.iter().filter(|p| p.starter).count();
+
+        // beside the list and the menu in a small window: the buttons under the tabs, no traits
+        let narrow = ui.available_width() < 660.0;
 
         // Squad sub-tabs & action buttons
         ui.horizontal(|ui| {
@@ -782,40 +821,14 @@ impl EditorScreen {
                     .color(starter_color),
             );
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if controls::button(
-                    ui,
-                    &t.text("editor-player-add", None),
-                    controls::Kind::Primary,
-                    true,
-                )
-                .clicked()
-                {
-                    self.open_add_player_modal(&club_id, youth);
-                }
-                if controls::button(
-                    ui,
-                    &t.text("editor-squad-generate", None),
-                    controls::Kind::Secondary,
-                    true,
-                )
-                .on_hover_text(t.text("editor-squad-generate-hint", None))
-                .clicked()
-                {
-                    self.generate_club_squad(&club_id, youth, t, files);
-                }
-                if controls::button(
-                    ui,
-                    &t.text("editor-squad-auto-starters", None),
-                    controls::Kind::Secondary,
-                    !players.is_empty(),
-                )
-                .clicked()
-                {
-                    self.auto_pick_starters(&club_id, youth, t, files);
-                }
-            });
+            if !narrow {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.squad_buttons(ui, t, files, &club_id, youth, players.is_empty()));
+            }
         });
+        if narrow {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| self.squad_buttons(ui, t, files, &club_id, youth, players.is_empty()));
+        }
 
         ui.add_space(8.0);
 
@@ -832,9 +845,9 @@ impl EditorScreen {
         }
 
         let inner_w = (ui.available_width() - 28.0).max(480.0);
-        // Fixed columns: starter(26) + pos(40) + side(30) + country(52) + age(34) + pot(60) + star(44) + wc(34) + actions(96) + 10*spacing(60) = 476
-        let rem_w = (inner_w - 476.0).max(140.0);
-        let name_w = (rem_w * 0.54).floor();
+        // Fixed columns: starter(26) + pos(40) + side(30) + country(52) + age(34) + pot(60) + star(44) + wc(34) + actions(106) + 10*spacing(60) = 486
+        let rem_w = if narrow { (ui.available_width() - 16.0 - 496.0).max(80.0) } else { (inner_w - 486.0).max(140.0) };
+        let name_w = if narrow { rem_w.floor() } else { (rem_w * 0.54).floor() };
         let traits_w = (rem_w - name_w).floor();
 
         // Squad Table Header
@@ -855,7 +868,9 @@ impl EditorScreen {
                     header_cell(ui, &t.text("editor-col-potential", None), 60.0);
                     header_cell(ui, &t.text("editor-col-star", None), 44.0);
                     header_cell(ui, &t.text("editor-col-world-class", None), 34.0);
-                    header_cell(ui, &t.text("editor-col-traits", None), traits_w);
+                    if !narrow {
+                        header_cell(ui, &t.text("editor-col-traits", None), traits_w);
+                    }
                     header_cell(ui, &t.text("editor-col-actions", None), 96.0);
                 });
             });
@@ -1011,7 +1026,7 @@ impl EditorScreen {
                                         theme::MUTED.gamma_multiply(0.4)
                                     };
                                     if ui
-                                        .add(egui::Button::new(RichText::new("✪").font(theme::bold(14.0)).color(wc_col)).frame(false))
+                                        .add(egui::Button::new(RichText::new("★").font(theme::bold(14.0)).color(wc_col)).frame(false))
                                         .on_hover_text(t.text("editor-col-world-class", None))
                                         .clicked()
                                     {
@@ -1025,26 +1040,28 @@ impl EditorScreen {
                                 });
 
                                 // 10. Traits
-                                table_cell(ui, traits_w, |ui| {
-                                    let mut traits_text = String::new();
-                                    if !p.trait1.is_empty() {
-                                        traits_text.push_str(&trait_label(t, &p.trait1));
-                                    }
-                                    if !p.trait2.is_empty() {
-                                        if !traits_text.is_empty() {
-                                            traits_text.push_str(" · ");
+                                if !narrow {
+                                    table_cell(ui, traits_w, |ui| {
+                                        let mut traits_text = String::new();
+                                        if !p.trait1.is_empty() {
+                                            traits_text.push_str(&trait_label(t, &p.trait1));
                                         }
-                                        traits_text.push_str(&trait_label(t, &p.trait2));
-                                    }
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(traits_text)
-                                                .font(theme::regular(11.0))
-                                                .color(theme::MUTED),
-                                        )
-                                        .truncate(),
-                                    );
-                                });
+                                        if !p.trait2.is_empty() {
+                                            if !traits_text.is_empty() {
+                                                traits_text.push_str(" · ");
+                                            }
+                                            traits_text.push_str(&trait_label(t, &p.trait2));
+                                        }
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(traits_text)
+                                                    .font(theme::regular(11.0))
+                                                    .color(theme::MUTED),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                }
 
                                 // 11. Row Actions (Edit, Transfer, Delete)
                                 table_cell(ui, 96.0, |ui| {
@@ -1057,14 +1074,14 @@ impl EditorScreen {
                                         edit_idx = Some(i);
                                     }
                                     if ui
-                                        .small_button("⇄")
+                                        .small_button(RichText::new(crate::glyphs::MARKET).font(theme::icon_font(13.0)))
                                         .on_hover_text(t.text("editor-player-transfer", None))
                                         .clicked()
                                     {
                                         transfer_idx = Some(i);
                                     }
                                     if ui
-                                        .small_button("🗑")
+                                        .small_button(RichText::new(crate::glyphs::TRASH).font(theme::icon_font(13.0)))
                                         .on_hover_text(t.text("editor-player-delete", None))
                                         .clicked()
                                     {
@@ -1142,6 +1159,7 @@ impl EditorScreen {
             rival_search: String::new(),
             crest_pattern: 0,
         };
+        self.saved_club = self.club_form.clone();
     }
 
     /// Loads an existing club from the composed database into `club_form`.
@@ -1170,6 +1188,7 @@ impl EditorScreen {
             rival_search: String::new(),
             crest_pattern: 0,
         };
+        self.saved_club = self.club_form.clone();
     }
 
     fn duplicate_selected_club(&mut self, t: &Translator) {

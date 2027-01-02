@@ -101,6 +101,10 @@ pub const DATABASE: &str = "\u{E1DE}";
 pub const CHATS: &str = "\u{E17E}";
 /// Phosphor `copy`
 pub const COPY: &str = "\u{E1CA}";
+/// Phosphor `trash`
+pub const TRASH: &str = "\u{E4A6}";
+/// Phosphor `dice-five`
+pub const DICE: &str = "\u{E1EE}";
 /// Phosphor `arrow-square-out`
 pub const EXTERNAL: &str = "\u{E5DE}";
 /// Phosphor `hourglass-medium`

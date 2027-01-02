@@ -19,6 +19,7 @@ use crate::game_files::GameFiles;
 use crate::motion;
 use crate::patches::Loaded;
 use crate::screens::menu;
+use crate::screens::side_menu;
 use crate::theme;
 use crate::screens::controls;
 
@@ -125,6 +126,11 @@ fn labelled_check(ui: &mut egui::Ui, t: &Translator, text: &str, value: &mut boo
 }
 
 impl NewGameScreen {
+    /// A career is being made, and leaving loses it.
+    pub fn unsaved(&self) -> bool {
+        matches!(self.step, Step::Creating(..) | Step::Coach(_))
+    }
+
     /// Waits for the data sources (the Patches screen) to be read, then makes the team files of
     /// their database.
     pub fn new(_files: &GameFiles) -> Self {
@@ -247,7 +253,7 @@ impl NewGameScreen {
 /// No data source downloaded: back, or Start for the Patches screen.
 fn no_data(ui: &mut egui::Ui, t: &Translator) -> SettingsAction {
     let mut action = SettingsAction::Stay;
-    if menu::header(ui, t, &t.text("new-game-no-data", None), &t.text("new-game-no-data-detail", None), true) {
+    if menu::header(ui, t, &t.text("new-game-no-data", None), &t.text("new-game-no-data-detail", None), !side_menu::beside(ui.ctx())) {
         action = SettingsAction::Back;
     }
     if controls::button(ui, &t.text("new-game-open-patches", None), controls::Kind::Primary, true).clicked() {
@@ -298,7 +304,7 @@ impl Settings {
 
     fn show(&mut self, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) -> SettingsAction {
         let mut action = SettingsAction::Stay;
-        if menu::header(ui, t, &t.text("initial-settings-title", None), &t.text("initial-settings-subtitle", None), true) {
+        if menu::header(ui, t, &t.text("initial-settings-title", None), &t.text("initial-settings-subtitle", None), !side_menu::beside(ui.ctx())) {
             action = SettingsAction::Back;
         }
         // two columns on a wide window, one under the other on a narrow one

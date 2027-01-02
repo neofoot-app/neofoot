@@ -22,13 +22,16 @@ pub mod web_saves;
 use neofoot_i18n::Translator;
 use eframe::egui;
 
-use crate::career::Career;
+use crate::career::{Career, CareerError};
 use crate::game_files::GameFiles;
+use crate::screens::account::Account;
 use crate::screens::career::CareerScreen;
 use crate::screens::editor::EditorScreen;
+use crate::screens::form::{Question, Reply};
 use crate::screens::new_game::NewGameScreen;
-use crate::screens::opening::OpeningScreen;
+use crate::screens::opening::{OpeningScreen, View};
 use crate::screens::patches::PatchesScreen;
+use crate::screens::side_menu::{self, Place, SideMenu};
 use crate::screens::start::StartScreen;
 use crate::screens::support::SupportScreen;
 
@@ -36,6 +39,14 @@ pub struct App {
     pub t: Translator,
     pub files: GameFiles,
     state: State,
+    /// The player's account, the same on every screen.
+    account: Account,
+    side_menu: SideMenu,
+    /// Where the player asked to go, waiting for the answer about what is not saved.
+    leaving: Option<(Navigation, Question)>,
+    /// The window "Atualizações", outside a career.
+    #[cfg(not(target_arch = "wasm32"))]
+    updates: crate::screens::updates::Updates,
     frames: u32,
     /// `BF_FPS`: since when, frames, CPU seconds.
     fps: (f64, u32, f32),
@@ -44,7 +55,22 @@ pub struct App {
 impl App {
     /// The app already in a career.
     pub fn with_career(t: Translator, files: GameFiles, career: Career) -> Self {
-        App { t, files, state: State::Career(Box::new(CareerScreen::new(career))), frames: 0, fps: (0.0, 0, 0.0) }
+        App::at(t, files, State::Career(Box::new(CareerScreen::new(career))))
+    }
+
+    fn at(t: Translator, files: GameFiles, state: State) -> Self {
+        App {
+            t,
+            files,
+            state,
+            account: Account::load(),
+            side_menu: SideMenu::new(),
+            leaving: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            updates: crate::screens::updates::Updates::default(),
+            frames: 0,
+            fps: (0.0, 0, 0.0),
+        }
     }
 
     /// The career on screen, if any.
@@ -57,7 +83,7 @@ impl App {
 
     /// The start screen, or with `BF_OPEN` a career at once (`BF_TAB` opens a dialog).
     pub fn new(t: Translator, files: GameFiles) -> Self {
-        let mut state = State::Opening(OpeningScreen::new());
+        let mut state = State::Opening(Box::default());
         if let Some(code) = crate::screens::multiplayer::url_room() {
             state = State::Multiplayer(Box::new(crate::screens::multiplayer::MultiplayerScreen::with_code(&code)));
         }
@@ -72,8 +98,8 @@ impl App {
             Ok("editor") => state = State::Editor(Box::new(EditorScreen::new(&files))),
             Ok("support") => state = State::Support(SupportScreen::new()),
             Ok("multiplayer") => state = State::Multiplayer(Box::default()),
-            #[cfg(not(target_arch = "wasm32"))]
-            Ok("updates") => state = State::Opening(OpeningScreen::with_updates_open()),
+            Ok("ranking") => state = State::Opening(Box::new(OpeningScreen::on(View::Ranking))),
+            Ok("profile") => state = State::Opening(Box::new(OpeningScreen::on(View::Profile))),
             _ => {}
         }
         if let Some(path) = std::env::var_os("BF_OPEN").map(std::path::PathBuf::from) {
@@ -259,7 +285,13 @@ impl App {
         {
             state = State::Multiplayer(Box::new(screen));
         }
-        App { t, files, state, frames: 0, fps: (0.0, 0, 0.0) }
+        #[allow(unused_mut)]
+        let mut app = App::at(t, files, state);
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("BF_SCREEN").as_deref() == Ok("updates") {
+            app.updates.open = true;
+        }
+        app
     }
 }
 
@@ -322,7 +354,7 @@ fn fit_to_window(ctx: &egui::Context) {
 }
 
 pub enum State {
-    Opening(OpeningScreen),
+    Opening(Box<OpeningScreen>),
     NewGame(NewGameScreen),
     SavedGame(StartScreen),
     Patches(PatchesScreen),
@@ -332,10 +364,49 @@ pub enum State {
     Career(Box<CareerScreen>),
 }
 
+impl State {
+    /// Its entry in the side menu; a career has its own menu.
+    fn place(&self) -> Option<Place> {
+        Some(match self {
+            State::Opening(screen) => Place::View(screen.view),
+            State::NewGame(_) => Place::NewGame,
+            State::SavedGame(_) => Place::SavedGame,
+            State::Patches(_) => Place::Patches,
+            State::Editor(_) => Place::Editor,
+            State::Support(_) => Place::Support,
+            State::Multiplayer(_) => Place::Multiplayer,
+            State::Career(_) => return None,
+        })
+    }
+
+    /// Leaving the screen loses something the player did.
+    fn unsaved(&self) -> bool {
+        match self {
+            State::NewGame(screen) => screen.unsaved(),
+            State::Editor(screen) => screen.unsaved(),
+            State::Multiplayer(screen) => screen.unsaved(),
+            _ => false,
+        }
+    }
+}
+
+impl Navigation {
+    /// Goes to another screen without taking along what this one made.
+    fn leaves(&self) -> bool {
+        !matches!(self, Navigation::Stay | Navigation::Versions | Navigation::HostCareer(_) | Navigation::OpenCareer(_) | Navigation::OpenOnline(..))
+    }
+}
+
 /// What a screen asks the app to do.
 pub enum Navigation {
     Stay,
     Opening,
+    /// What the opening screen shows beside the menu.
+    View(View),
+    /// The latest career.
+    Continue,
+    /// The list of the versions.
+    Versions,
     NewGame,
     SavedGame,
     Patches,
@@ -344,6 +415,8 @@ pub enum Navigation {
     EditorStateLeague(String),
     Support,
     Multiplayer,
+    /// The online rooms the player is in.
+    MyRooms,
     /// The new game flow for a career played online.
     NewOnlineGame,
     /// A career just made, to open as a room.
@@ -396,16 +469,8 @@ impl App {
         if self.files.patches.busy() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
-        let navigation = match &mut self.state {
-            State::Opening(screen) => screen.show(ui, &self.t, &self.files),
-            State::NewGame(screen) => screen.show(ui, &self.t, &self.files),
-            State::SavedGame(screen) => screen.show(ui, &self.t, &self.files),
-            State::Patches(screen) => screen.show(ui, &self.t, &self.files),
-            State::Editor(screen) => screen.show(ui, &self.t, &self.files),
-            State::Support(screen) => screen.show(ui, &self.t),
-            State::Multiplayer(screen) => screen.show(ui, &self.t, &self.files),
-            State::Career(screen) => screen.show(ui, &self.t, &self.files),
-        };
+        self.account.tick(ui.ctx(), &self.t);
+        let navigation = self.screen(ui);
         notices::show(ui.ctx(), &self.t);
         for request in notices::take_requests() {
             match (request, &mut self.state) {
@@ -436,9 +501,89 @@ impl App {
         if self.frames < 40 {
             ui.ctx().request_repaint();
         }
+        self.go(ui.ctx(), navigation);
+    }
+
+    /// The screen of this frame, beside the side menu outside a career. Where to go next.
+    fn screen(&mut self, ui: &mut egui::Ui) -> Navigation {
+        let (t, files, side_menu) = (&self.t, &self.files, &self.side_menu);
+        let place = self.state.place().filter(|_| ui.available_width() >= side_menu::NARROW);
+        let state = &mut self.state;
+        let mut show = |ui: &mut egui::Ui, account: &mut Account| match state {
+            State::Opening(screen) => screen.show(ui, t, account, side_menu),
+            State::NewGame(screen) => screen.show(ui, t, files),
+            State::SavedGame(screen) => screen.show(ui, t, files),
+            State::Patches(screen) => screen.show(ui, t, files),
+            State::Editor(screen) => screen.show(ui, t, files),
+            State::Support(screen) => screen.show(ui, t),
+            State::Multiplayer(screen) => screen.show(account, ui, t, files),
+            State::Career(screen) => screen.show(ui, t, files),
+        };
+        let navigation = match place {
+            Some(place) => match side_menu.frame(ui, t, &mut self.account, place, show) {
+                (Navigation::Stay, screen) => screen,
+                (menu, _) => menu,
+            },
+            None => {
+                side_menu::hide(ui.ctx());
+                show(ui, &mut self.account)
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if !matches!(self.state, State::Career(_)) && self.updates.window(ui.ctx(), &self.t, &self.files) {
+            crate::updater::restart(ui.ctx());
+        }
+        self.ask_before_leaving(ui.ctx(), navigation)
+    }
+
+    /// Holds `navigation` back while the player is asked about what leaving would lose.
+    fn ask_before_leaving(&mut self, ctx: &egui::Context, navigation: Navigation) -> Navigation {
+        if let Some((to, question)) = self.leaving.take() {
+            let mut question = Some(question);
+            return match crate::screens::modkit::question_overlay(ctx, &self.t, "leaving", &mut question) {
+                Some(Reply::Yes) => to,
+                Some(_) => Navigation::Stay,
+                None => {
+                    self.leaving = question.map(|q| (to, q));
+                    Navigation::Stay
+                }
+            };
+        }
+        if navigation.leaves() && self.state.unsaved() {
+            let question = crate::screens::modkit::confirm(self.t.text("leaving-title", None), self.t.text("leaving-question", None));
+            self.leaving = Some((navigation, question));
+            ctx.request_repaint();
+            return Navigation::Stay;
+        }
+        navigation
+    }
+
+    fn go(&mut self, ctx: &egui::Context, navigation: Navigation) {
         match navigation {
             Navigation::Stay => {}
-            Navigation::Opening => self.state = State::Opening(OpeningScreen::new()),
+            Navigation::Opening => {
+                self.side_menu.refresh();
+                self.state = State::Opening(Box::default());
+            }
+            Navigation::View(view) => match &mut self.state {
+                State::Opening(screen) => screen.view = view,
+                state => *state = State::Opening(Box::new(OpeningScreen::on(view))),
+            },
+            Navigation::Continue => {
+                let Some(career) = self.side_menu.latest().map(|path| Career::open(path, &self.files)) else { return };
+                match career {
+                    Ok(career) => self.state = State::Career(Box::new(CareerScreen::new(career))),
+                    Err(CareerError::Read(why) | CareerError::NotPortedYet(why)) => {
+                        let title = notices::Text::key("leaving-open-failed");
+                        notices::push(notices::Notice::new(notices::Kind::Error, title).body(notices::Text::Plain(why)).about("continue").sticky());
+                    }
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Navigation::Versions => self.updates.open = true,
+            // in the browser there is no window of the updates: the project's page has them
+            #[cfg(target_arch = "wasm32")]
+            Navigation::Versions => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/neofoot-app/neofoot/releases")),
             Navigation::NewGame => self.state = State::NewGame(NewGameScreen::new(&self.files)),
             Navigation::SavedGame => self.state = State::SavedGame(StartScreen::new(&self.files)),
             Navigation::Patches => self.state = State::Patches(PatchesScreen::new()),
@@ -451,6 +596,7 @@ impl App {
             }
             Navigation::Support => self.state = State::Support(SupportScreen::new()),
             Navigation::Multiplayer => self.state = State::Multiplayer(Box::default()),
+            Navigation::MyRooms => self.state = State::Multiplayer(Box::new(crate::screens::multiplayer::MultiplayerScreen::on_my_rooms())),
             Navigation::NewOnlineGame => {
                 let mut screen = NewGameScreen::new(&self.files);
                 screen.online = true;
@@ -459,8 +605,11 @@ impl App {
             Navigation::HostCareer(career) => self.state = State::Multiplayer(Box::new(crate::screens::multiplayer::MultiplayerScreen::host(career))),
             Navigation::OpenOnline(career, online) => self.state = State::Career(Box::new(CareerScreen::online(*career, *online))),
             Navigation::OpenCareer(career) => self.state = State::Career(Box::new(CareerScreen::new(career))),
-            Navigation::CloseCareer => self.state = State::Opening(OpeningScreen::new()),
-            Navigation::Exit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+            Navigation::CloseCareer => {
+                self.side_menu.refresh();
+                self.state = State::Opening(Box::default());
+            }
+            Navigation::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 }
@@ -479,6 +628,41 @@ mod tests {
         assert!((zoom(1100.0, 700.0) - 1100.0 / 1240.0).abs() < 0.001);
         assert_eq!(zoom(300.0, 200.0), 0.6);
         assert_eq!(zoom(9000.0, 9000.0), 2.5);
+    }
+
+    #[test]
+    fn leaving_the_editor_asks_about_what_is_not_saved() {
+        use egui_kittest::kittest::Queryable;
+        let files = GameFiles::empty();
+        let editor = EditorScreen::new(&files);
+        let mut app = App::at(Translator::new(neofoot_i18n::DEFAULT_LOCALE), files, State::Editor(Box::new(editor)));
+        let mut ready = false;
+        let show = move |ui: &mut egui::Ui, app: &mut App| {
+            if !std::mem::replace(&mut ready, true) {
+                theme::apply(ui.ctx());
+                return;
+            }
+            app.show(ui);
+        };
+        if let State::Editor(editor) = &mut app.state {
+            editor.type_for_test();
+        }
+        let mut harness = egui_kittest::Harness::builder().with_accessibility_check(false).with_size(DESIGN).build_ui_state(show, app);
+        harness.run_steps(3);
+        harness.get_by_label("Suporte").click();
+        harness.run_steps(3);
+        assert!(harness.state().leaving.is_some());
+        assert!(matches!(harness.state().state, State::Editor(_)));
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.state().leaving.is_none());
+        assert!(matches!(harness.state().state, State::Editor(_)));
+        // saved, or nothing typed: straight to the other screen
+        harness.state_mut().state = State::Patches(PatchesScreen::new());
+        harness.run_steps(2);
+        harness.get_by_label("Suporte").click();
+        harness.run_steps(3);
+        assert!(matches!(harness.state().state, State::Support(_)));
     }
 
     #[test]

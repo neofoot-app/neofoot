@@ -228,9 +228,14 @@ impl Host {
 
     /// Tracks AFK streaks when a timed or forced round advances. Coaches who missed
     /// `rules.afk_evict_rounds` consecutive rounds are freed from their club (club returns to AI).
+    /// An hour of a league with fixed hours that no coach set a team for counts for nobody: the
+    /// assistant plays it, and a quiet room does not lose its coaches.
     /// Returns evicted `(key, member_name, club_id)` tuples plus outgoing messages.
     pub fn record_round_readiness(&mut self, world: &mut World) -> (Vec<(PlayerKey, String, ClubId)>, Vec<Out>) {
         self.room.round_number += 1;
+        if self.room.rules.is_scheduled_daily() && self.room.ready_count() == 0 {
+            return Default::default();
+        }
         let limit = self.room.rules.afk_evict_rounds;
         let mut evicted = Vec::new();
         let mut outs = Vec::new();
@@ -946,14 +951,11 @@ mod tests {
         let mut a = Player::new("a".into(), "Ana".into()).with_account(Some("discord:1".into()));
         let _aw = join(&mut host, &mut hw, &mut a, 2);
         host.assign(&hw, "a", CoachId(0));
-        assert!(!host.room.plays_on_time(), "nobody set a team");
-
         host.receive(&mut hw, 2, ToHost::Ready(true), |_| unreachable!());
         assert!(host.room.all_ready() && !host.room.advances_when_ready());
         host.left(2);
         let ana = host.room.member("a").unwrap();
         assert!(!ana.online && ana.ready);
-        assert!(host.room.plays_on_time());
         assert_eq!(host.room.ready_count(), 1);
     }
 

@@ -129,12 +129,6 @@ impl RoomState {
     pub fn advances_when_ready(&self) -> bool {
         !self.rules.is_scheduled_daily() && self.all_ready()
     }
-
-    /// Whether the round is played when its time comes. A league with fixed hours skips the
-    /// hour when no coach set his team.
-    pub fn plays_on_time(&self) -> bool {
-        !self.rules.is_scheduled_daily() || self.ready_count() > 0
-    }
 }
 
 /// A peer to the host.

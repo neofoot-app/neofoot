@@ -1,6 +1,6 @@
 //! The hours of the weekly league: every round left has to fit before the week ends, whatever
-//! the league's size. The hours are counted again after each one, so a skipped hour (nobody
-//! set a team) or a room opened mid-week only brings the next rounds closer together.
+//! the league's size. The hours are counted again after each one, so a room opened mid-week, or
+//! whose first coach came late, only has its rounds closer together.
 
 use neofoot_model::ids::{ClubId, MatchId};
 use neofoot_model::world::World;
@@ -45,7 +45,7 @@ fn hours(now: i64, end: i64, step: i64) -> impl Iterator<Item = i64> {
 /// the closest pace fits, that one; with no hour left, the week's end, which closes the season.
 pub fn next_round(now: i64, end: i64, rounds_left: usize) -> NextRound {
     let closest = STEPS[STEPS.len() - 1];
-    // some hours to spare, for the ones nobody sets a team for
+    // some hours to spare, for one the server could not play
     let wanted = rounds_left + 1 + rounds_left / 16;
     let step = STEPS.into_iter().find(|&s| hours(now, end, s).count() >= wanted).unwrap_or(closest);
     NextRound { at: hours(now, end, step).next().unwrap_or(end), per_day: per_day(step) as u8 }

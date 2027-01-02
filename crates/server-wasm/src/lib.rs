@@ -361,7 +361,8 @@ pub fn handle_event(state_bytes: &[u8], event: KernelEvent, account: Option<Stri
                     // nobody played this league: it closes with no podium
                     out_msgs.extend(host.finish_room(&world).1);
                     finished = true;
-                } else if host.room.coach_count() >= 1 && host.room.plays_on_time() {
+                } else if host.room.coach_count() >= 1 {
+                    // on its hour, whoever set a team: the assistant picks for the others
                     let (evicted, fin, pod) =
                         run_round_on_host(&mut world, &mut host, seed, next_deadline_unix, &mut out_msgs);
                     evicted_keys.extend(evicted);
@@ -370,8 +371,7 @@ pub fn handle_event(state_bytes: &[u8], event: KernelEvent, account: Option<Stri
                         podium = pod;
                     }
                 } else {
-                    // No coaches joined yet, or nobody set a team for this hour: the round waits
-                    // for the next one, and nobody counts as AFK for it.
+                    // no coach joined yet: the league waits for the first one
                     out_msgs.extend(host.set_phase(Phase::Planning { deadline_unix: next_deadline_unix }));
                 }
                 if let Some(week) = week
@@ -1059,10 +1059,10 @@ mod tests {
         .expect("handle take club");
         assert_eq!(res2.summary.coaches, 1);
 
-        // 3. The hour comes with no team set: the round is not played and nobody is AFK
-        let skipped = handle_official_event(&res2.state, KernelEvent::RoundAlarm { week: None, seed: 7, next_deadline_unix: Some(1_800_021_600) }).expect("empty hour");
-        assert_eq!(skipped.summary.round_number, 0);
-        assert_eq!(skipped.summary.coaches, 1);
+        // 3. The hour comes with no team set: the assistant plays it and nobody is AFK
+        let assisted = handle_official_event(&res2.state, KernelEvent::RoundAlarm { week: None, seed: 7, next_deadline_unix: Some(1_800_021_600) }).expect("empty hour");
+        assert_eq!(assisted.summary.round_number, 1);
+        assert_eq!(assisted.summary.coaches, 1);
 
         // 4. The only coach sets his team: queued, but nothing is played before the hour
         let ready = ToHost::Ready(true);
@@ -1329,7 +1329,21 @@ mod week_tests {
         assert!(table.is_sorted_by_key(|r| -r.points) && table.iter().all(|r| r.games == 1 && r.games == r.wins + r.draws + r.losses));
         assert_eq!(table.iter().filter(|r| r.coach.as_deref() == Some("Ana")).count(), 1);
 
-        // she played one round and went away: Sunday night plays the rest and gives the podium
+        // she went away for good: the assistant plays every round on its hour, she keeps her
+        // club, and the league ends before the week does
+        let (mut away, mut now, mut hours) = (room.clone(), MONDAY + 10 * 3600, 1);
+        while !away.summary.finished {
+            now = away.summary.next_round_unix.expect("an hour");
+            assert!(now < end, "round {} does not fit", hours + 1);
+            away = alarm(&away.state, now);
+            hours += 1;
+            assert_eq!((away.summary.coaches, away.summary.round_number), (1, hours));
+        }
+        println!("nobody set a team: {hours} rounds, {}h to spare", (end - now) / 3600);
+        assert!(away.summary.standings[0].iter().all(|r| r.games == 34));
+        assert!(away.summary.podium.expect("podium").rankings.iter().any(|r| r.member_name == "Ana"));
+
+        // the server missed the hours: Sunday night plays the rest and gives the podium
         let mut now = end;
         while !room.summary.finished {
             room = alarm(&room.state, now);

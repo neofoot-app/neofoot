@@ -30,6 +30,7 @@ pub mod match_details;
 pub mod match_view;
 pub mod market;
 pub mod loans;
+pub mod login;
 pub mod menu;
 pub mod messages;
 pub mod controls;

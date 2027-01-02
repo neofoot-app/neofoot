@@ -14,6 +14,7 @@ Estado: implementado na branch `feat/online`, testado de ponta a ponta com dois 
 | Cópias | A cópia aparece só em Multijogador, em "Suas salas", e só abre a sala; "Continuar" e "Jogo salvo" não a mostram. Para jogar sozinho, "Duplicar como carreira solo" cria um save separado. |
 | Entrada | Qualquer carreira vira sala; na tela inicial há um botão Multijogador para criar uma carreira nova já online. Quem entra escolhe um clube sem técnico humano e vira técnico dele. |
 | Identidade | Sem conta: cada jogador tem uma chave aleatória guardada no PC ou no navegador, e um apelido. É a chave que devolve o clube a quem voltar. |
+| Conta | Só para as Salas Oficiais e o ranking: Discord, ou e-mail e senha. Ninguém precisa estar no servidor do Discord. A conta por e-mail só passa a existir depois que o código enviado ao endereço volta; o mesmo tipo de código troca a senha esquecida. O envio usa o Resend (`npx wrangler secret put RESEND_API_KEY`); sem a chave, só o Discord funciona. |
 | Vagas | No máximo 8 técnicos humanos por sala. |
 | Pronto | Cada um clica Pronto quando termina. Com todos prontos, os dias passam sozinhos até o próximo dia em que um humano joga ou tem uma decisão; aí todos precisam dar Pronto de novo. |
 | Jogo ao vivo | O anfitrião dita o relógio. Substituição, cartão vermelho ou lesão de um humano pausa a rodada para todos, com limite (30 s por pausa, 3 pausas por time por jogo). No intervalo todos mexem e o jogo volta com todos prontos. |

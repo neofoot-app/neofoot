@@ -22,6 +22,7 @@ use crate::online::identity::{Identity, OfficialAccount};
 use crate::online::net::{self, Connection, DiscordPollReply, LeaderboardRow, Listing, OfficialCatalog, OfficialProfile, Pending};
 use crate::online::{Happening, Online, unix_now};
 use crate::screens::controls::{self, Kind};
+use crate::screens::login::{Login, LoginEvent};
 use crate::screens::crest_volume;
 use crate::screens::menu;
 use crate::screens::modkit::{GOLD, GREEN};
@@ -94,6 +95,7 @@ pub struct MultiplayerScreen {
     profile: Option<OfficialProfile>,
     profile_loaded: bool,
     /// Discord OAuth browser flow polling state
+    login: Login,
     discord_waiting_until: f64,
     /// Ask once for a login finished elsewhere: in the browser, "Voltar ao NeoFoot" opens the
     /// game anew, and the tab that started the login sleeps while it is behind the others.
@@ -178,6 +180,7 @@ impl MultiplayerScreen {
             profile_pending: None,
             profile: None,
             profile_loaded: false,
+            login: Login::default(),
             discord_waiting_until: 0.0,
             discord_check: true,
             discord_next_poll: 0.0,
@@ -276,6 +279,12 @@ impl MultiplayerScreen {
             && let Some(result) = net::take(pending)
         {
             self.profile_pending = None;
+            // the session is over: the password was changed on another device
+            if matches!(&result, Err(e) if e.starts_with("401")) {
+                self.identity.account = None;
+                self.identity.save();
+                self.profile = None;
+            }
             if let Ok(prof) = result {
                 if !prof.avatar_url.is_empty()
                     && let Some(acc) = &mut self.identity.account
@@ -389,7 +398,7 @@ impl MultiplayerScreen {
 
     pub fn show(&mut self, ui: &mut egui::Ui, t: &Translator, files: &GameFiles) -> Navigation {
         let mut navigation = Navigation::Stay;
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !self.login.open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             match self.step {
                 Step::Menu => return Navigation::Opening,
                 Step::Settings(_) => self.step = Step::Menu,
@@ -404,6 +413,20 @@ impl MultiplayerScreen {
         self.poll_avatar(ui.ctx());
 
         let ctx = ui.ctx().clone();
+        match self.login.show(&ctx, t, self.identity.name.trim()) {
+            Some(LoginEvent::Discord) => self.start_discord_login(&ctx),
+            Some(LoginEvent::Account(account)) => {
+                if self.identity.name.trim().is_empty() {
+                    self.identity.name = account.handle.clone();
+                }
+                self.identity.account = Some(account);
+                self.identity.save();
+                self.discord_waiting_until = 0.0;
+                self.discord_poll_pending = None;
+                self.profile_loaded = false;
+            }
+            None => {}
+        }
         let step = std::mem::replace(&mut self.step, Step::Menu);
         self.step = match step {
             Step::Creating(career, pending) => match net::take(&pending) {
@@ -536,7 +559,7 @@ impl MultiplayerScreen {
                 }
             }
 
-            self.identity_and_account_bar(ui, t, &ctx);
+            self.identity_and_account_bar(ui, t);
             ui.add_space(12.0);
 
             let tab_labels = [
@@ -581,7 +604,7 @@ impl MultiplayerScreen {
         };
     }
 
-    fn identity_and_account_bar(&mut self, ui: &mut egui::Ui, t: &Translator, ctx: &egui::Context) {
+    fn identity_and_account_bar(&mut self, ui: &mut egui::Ui, t: &Translator) {
         let named = self.named();
         let authed = self.identity.account.is_some();
         let border = if authed {
@@ -613,7 +636,11 @@ impl MultiplayerScreen {
                             ui.horizontal(|ui| {
                                 let display_name = if self.identity.name.trim().is_empty() { &acc.handle } else { self.identity.name.trim() };
                                 ui.label(RichText::new(display_name).font(theme::bold(15.0)).color(Color32::WHITE));
-                                icon_pill(ui, glyphs::DISCORD, "Discord", DISCORD_BLURPLE);
+                                if acc.provider == "email" {
+                                    pill(ui, &t.text("login-email", None), theme::TEXT_BLUE);
+                                } else {
+                                    icon_pill(ui, glyphs::DISCORD, "Discord", DISCORD_BLURPLE);
+                                }
                             });
                             let stats = format!("Salas ativas: {active_count}/4  ·  {score} pts  ·  {titles} título(s)");
                             ui.label(RichText::new(stats).font(theme::regular(11.5)).color(theme::MUTED));
@@ -675,10 +702,8 @@ impl MultiplayerScreen {
                                     self.discord_poll_pending = None;
                                 }
                                 pill(ui, &t.text("online-hub-discord-waiting", None), GOLD);
-                            } else if net::discord_auth_url(&self.identity.key).is_some()
-                                && discord_cta_button(ui, &t.text("online-hub-login-discord", None)).clicked()
-                            {
-                                self.start_discord_login(ctx);
+                            } else if net::relay_url().is_some() && controls::button(ui, &t.text("login-title", None), Kind::Primary, true).clicked() {
+                                self.login.open();
                             }
                         });
                     });
@@ -789,7 +814,7 @@ impl MultiplayerScreen {
         let can_join = authed && self.named();
         let mut join_format: Option<&'static str> = None;
         let mut join_code: Option<String> = None;
-        let mut trigger_discord = false;
+        let mut ask_login = false;
 
         ui.columns(2, |cols| {
             // Left card: Liga Diária (7 dias)
@@ -808,7 +833,7 @@ impl MultiplayerScreen {
                 t,
                 &mut join_code,
                 &mut || join_format = Some("daily"),
-                &mut trigger_discord,
+                &mut ask_login,
             );
 
             // Right card: Sala Relâmpago (1 noite)
@@ -827,15 +852,15 @@ impl MultiplayerScreen {
                 t,
                 &mut join_code,
                 &mut || join_format = Some("lightning"),
-                &mut trigger_discord,
+                &mut ask_login,
             );
         });
 
         ui.add_space(14.0);
         official_rules_guide(ui);
 
-        if trigger_discord {
-            self.start_discord_login(ctx);
+        if ask_login {
+            self.login.open();
         } else if let Some(code) = join_code {
             self.enter(ctx, &code, "", None, t);
         } else if let Some(fmt) = join_format
@@ -887,10 +912,10 @@ impl MultiplayerScreen {
                     ui.label(RichText::new("Você ainda não está em nenhuma Sala Oficial ativa.").font(theme::regular(12.5)).color(theme::MUTED));
                 } else {
                     let mut enter_code = None;
-                    let mut dummy_discord = false;
+                    let mut never = false;
                     for room in &prof.active_rooms {
                         let accent = if room.format == "lightning" { theme::ACCENT } else { GOLD };
-                        if let Some(code) = official_room_row(ui, room, accent, true, self.named(), t, &mut dummy_discord) {
+                        if let Some(code) = official_room_row(ui, room, accent, true, self.named(), t, &mut never) {
                             enter_code = Some(code);
                         }
                         ui.add_space(6.0);
@@ -1020,7 +1045,7 @@ impl MultiplayerScreen {
             None
         };
         if !self.named() {
-            self.identity_and_account_bar(ui, t, ctx);
+            self.identity_and_account_bar(ui, t);
             ui.add_space(12.0);
         }
 
@@ -1731,7 +1756,7 @@ fn paint_avatar(ui: &egui::Ui, rect: egui::Rect, texture: Option<&egui::TextureH
     }
 }
 
-fn discord_cta_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+pub fn discord_cta_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::bold(13.0), Color32::WHITE);
     let icon = 15.0;
     let size = vec2(galley.size().x + icon + 8.0 + 24.0, 32.0);
@@ -1819,7 +1844,7 @@ fn official_mode_card(
     t: &Translator,
     join_code: &mut Option<String>,
     on_spawn: &mut dyn FnMut(),
-    trigger_discord: &mut bool,
+    ask_login: &mut bool,
 ) {
     let card_resp = egui::Frame::new()
         .fill(theme::PANEL)
@@ -1862,7 +1887,7 @@ fn official_mode_card(
 
             ui.add_space(12.0);
             for room in rooms {
-                if let Some(code) = official_room_row(ui, room, accent, authed, can_join, t, trigger_discord) {
+                if let Some(code) = official_room_row(ui, room, accent, authed, can_join, t, ask_login) {
                     *join_code = Some(code);
                 }
                 ui.add_space(8.0);
@@ -1873,8 +1898,8 @@ fn official_mode_card(
                     if controls::wide_button(ui, &t.text("online-hub-join-official", None), Kind::Primary, can_join).clicked() {
                         on_spawn();
                     }
-                } else if discord_cta_button(ui, &t.text("online-hub-login-discord", None)).clicked() {
-                    *trigger_discord = true;
+                } else if controls::wide_button(ui, &t.text("login-title", None), Kind::Primary, true).clicked() {
+                    *ask_login = true;
                 }
             }
         });
@@ -1892,7 +1917,7 @@ fn official_room_row(
     authed: bool,
     can_join: bool,
     t: &Translator,
-    trigger_discord: &mut bool,
+    ask_login: &mut bool,
 ) -> Option<String> {
     let mut clicked = None;
     let max = if room.max_coaches > 0 { room.max_coaches } else { MAX_COACHES as u32 };
@@ -1949,8 +1974,8 @@ fn official_room_row(
                         if accent_action_button(ui, &t.text("online-enter", None), accent, dark_btn_text, can_join && room.coaches < max).clicked() {
                             clicked = Some(room.code.clone());
                         }
-                    } else if discord_cta_button(ui, "Entrar").clicked() {
-                        *trigger_discord = true;
+                    } else if accent_action_button(ui, &t.text("online-enter", None), accent, dark_btn_text, true).clicked() {
+                        *ask_login = true;
                     }
                 });
             });

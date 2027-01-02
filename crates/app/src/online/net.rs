@@ -336,6 +336,40 @@ pub struct DiscordPollReply {
     pub token: String,
 }
 
+/// The answer of `/auth/email/*`: the session, or `sent` when a code is on its way.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EmailReply {
+    pub sent: bool,
+    pub account_id: String,
+    pub handle: String,
+    pub token: String,
+}
+
+/// An account with email and password (`POST /auth/email/<action>`): register, verify, login,
+/// forgot or reset. A refusal comes as the server's word for it.
+pub fn email_auth(ctx: &egui::Context, action: &str, email: &str, password: &str, code: &str, handle: &str) -> Option<Pending<EmailReply>> {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: String,
+    }
+    let relay = relay_url()?;
+    let body = serde_json::json!({ "email": email, "password": password, "code": code, "handle": handle }).to_string().into_bytes();
+    let mut request = ehttp::Request::post(format!("{relay}/auth/email/{action}"), body);
+    request.headers.insert("content-type", "application/json");
+    let pending: Pending<EmailReply> = Arc::new(Mutex::new(None));
+    let slot = pending.clone();
+    let ctx = ctx.clone();
+    ehttp::fetch(request, move |result| {
+        let value = result.and_then(|r| if r.ok { serde_json::from_slice(&r.bytes).map_err(|e| e.to_string()) } else { Err(serde_json::from_slice::<Refusal>(&r.bytes).map_or_else(|_| r.status.to_string(), |r| r.error)) });
+        if let Ok(mut s) = slot.lock() {
+            *s = Some(value);
+        }
+        ctx.request_repaint();
+    });
+    Some(pending)
+}
+
 /// Fetches raw image bytes (e.g. Discord avatar PNG) asynchronously.
 pub fn fetch_bytes(ctx: &egui::Context, url: &str) -> Pending<Vec<u8>> {
     let pending: Pending<Vec<u8>> = Arc::new(Mutex::new(None));
@@ -357,7 +391,7 @@ pub fn poll_discord_auth(ctx: &egui::Context, key: &str) -> Option<Pending<Disco
     Some(fetch_json(ctx, ehttp::Request::get(format!("{relay}/auth/discord/poll?key={}", encode_query(key))), |r: DiscordPollReply| r))
 }
 
-/// URL to start Discord OAuth login in the user's browser (with `identify guilds.join`).
+/// URL to start Discord OAuth login in the user's browser.
 pub fn discord_auth_url(key: &str) -> Option<String> {
     let relay = relay_url()?;
     Some(format!("{relay}/auth/discord?key={}", encode_query(key)))

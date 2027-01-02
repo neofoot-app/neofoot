@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --test test/*.test.js"
+    "test": "node --experimental-strip-types --test test/*.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261201.1",

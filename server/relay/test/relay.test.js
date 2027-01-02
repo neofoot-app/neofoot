@@ -1,7 +1,19 @@
 // End-to-end tests for NeoFoot Multiplayer v2 Relay + Official Weekly League Server
-// Run against `wrangler dev`: RELAY=http://localhost:8787 npm test
-import { test } from "node:test";
+// Run against `wrangler dev --var RESEND_API_KEY:test --var RESEND_API_URL:http://127.0.0.1:8799`
+// (this file plays Resend on that port): RELAY=http://localhost:8787 npm test
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+
+const mails = [];
+const resend = http.createServer(async (req, res) => {
+  let body = "";
+  for await (const part of req) body += part;
+  mails.push(JSON.parse(body));
+  res.end(JSON.stringify({ id: "1" }));
+});
+before(() => new Promise((r) => resend.listen(8799, "127.0.0.1", r)));
+after(() => resend.close());
 
 const RELAY = process.env.RELAY ?? "http://localhost:8787";
 const WS = RELAY.replace(/^http/, "ws");
@@ -88,21 +100,26 @@ test("another host cannot take a room that is not his", async () => {
   assert.equal(mine.code, code);
 });
 
-test("official weekly catalog, email auth, 4-room cap and weighted ranking", async () => {
+test("official weekly catalog, email account and 4-room cap", async () => {
   const catalog = await (await fetch(`${RELAY}/official/catalog`)).json();
   assert.equal(catalog.max_concurrent_rooms, 4);
   assert.ok(catalog.daily_rooms.length >= 1);
   assert.ok(catalog.lightning_rooms.length >= 1);
 
-  const email = `tester-${Date.now()}@neofoot.app`;
-  const signup = await (
-    await fetch(`${RELAY}/auth/email`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password: "password123", handle: "TecnicoTest", register: true }),
-    })
-  ).json();
+  const email = `tester-${Date.now()}@example.com`;
+  const auth = async (action, body) => {
+    const r = await fetch(`${RELAY}/auth/email/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: r.status, ...(await r.json()) };
+  };
+  assert.deepEqual(await auth("register", { email, password: "password123", handle: "TecnicoTest" }), { status: 200, sent: true });
+  const sent = mails.find((m) => m.to[0] === email);
+  assert.equal(sent.from, "NeoFoot <login@neofoot.app>");
+  const signup = await auth("verify", { email, code: sent.subject.slice(0, 6) });
   assert.ok(signup.token);
+  assert.equal(signup.provider, "email");
+  assert.equal((await auth("login", { email, password: "password123" })).account_id, signup.account_id);
+  assert.equal((await auth("nothing", { email })).status, 404);
+  assert.equal((await fetch(`${RELAY}/auth/discord/complete`, { method: "POST", body: "{}" })).status, 404);
 
   // Join 4 official rooms (cap = 4)
   const codes = [];
@@ -134,21 +151,9 @@ test("official weekly catalog, email auth, 4-room cap and weighted ranking", asy
   const me = await (await fetch(`${RELAY}/official/me`, { headers: { authorization: `Bearer ${signup.token}` } })).json();
   assert.equal(me.active_rooms.length, 4);
 
-  // Record podium and verify leaderboard
-  const pod = await fetch(`${RELAY}/official/podium`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      room_code: codes[0],
-      week_id: catalog.week_id,
-      league_name: catalog.league_name,
-      champion_club: "Atlético Neo",
-      champion_coach: "TecnicoTest",
-      entries: [{ account_id: signup.account_id, handle: "TecnicoTest", club_name: "Atlético Neo", position: 1, expected_position: 12, score: 488, is_champion: true }],
-    }),
-  });
-  assert.equal(pod.status, 200);
+  assert.equal(me.handle, "TecnicoTest");
 
-  const ranking = await (await fetch(`${RELAY}/official/ranking`)).json();
-  assert.ok(ranking.rankings.some((r) => r.handle === "TecnicoTest" && r.score >= 488 && r.titles >= 1));
+  // only the rooms write the podium
+  const pod = await fetch(`${RELAY}/official/podium`, { method: "POST", body: "{}" });
+  assert.equal(pod.status, 404);
 });

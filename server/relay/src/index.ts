@@ -3,13 +3,14 @@
 // 2. Official Weekly League Hub (OfficialHub DO + optional D1/R2):
 //    - Rotates featured big league every Monday 00:00 BRT
 //    - Auto-spawns Daily League (6 rounds/day, 7-day season) & Lightning (3 min/round) rooms
-//    - Lightweight Official Accounts (email/password PBKDF2 + Discord OAuth2)
+//    - Lightweight Official Accounts (email/password, see email-auth.ts, or Discord OAuth2)
 //    - Enforces max 4 concurrent official rooms per account
 //    - Expectation-weighted global leaderboard, trophy cabinet, and Discord webhook announcements
 
 import { createOfficialRoomState, handleOfficialEvent, type KernelSummary, type OutFrame, type StandingRow } from "./official-wasm";
+import { EMAIL_ACTIONS, EmailAuth, type EmailAccount, type EmailEnv } from "./email-auth";
 
-export interface Env {
+export interface Env extends EmailEnv {
   ROOMS: DurableObjectNamespace;
   LOBBY: DurableObjectNamespace;
   OFFICIAL: DurableObjectNamespace;
@@ -19,7 +20,6 @@ export interface Env {
   DISCORD_CLIENT_SECRET?: string;
   DISCORD_REDIRECT_URI?: string;
   DISCORD_BOT_TOKEN?: string;
-  DISCORD_GUILD_ID?: string;
   DISCORD_WEBHOOK_URL?: string;
   WEB_PLAY_URL?: string;
 }
@@ -84,22 +84,6 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function hashPassword(password: string, salt: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations: 60_000, hash: "SHA-256" },
-    key,
-    256,
-  );
-  return `${salt}:${Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
-
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [salt] = stored.split(":");
-  if (!salt) return false;
-  return (await hashPassword(password, salt)) === stored;
-}
-
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,
@@ -140,7 +124,6 @@ async function postDiscordWebhook(env: Env, title: string, description: string, 
 }
 
 const NEOFOOT_DISCORD_INVITE = "https://discord.gg/Hf6BXCdGzK";
-const DEFAULT_GUILD_ID = "1579016574839562360";
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] || c);
@@ -228,56 +211,17 @@ async function handleDiscordCallback(url: URL, env: Env): Promise<Response> {
     ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128`
     : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
 
-  // 3. Automatically add the user to the official NeoFoot Discord server (or verify membership)
-  const guildId = env.DISCORD_GUILD_ID || DEFAULT_GUILD_ID;
-  let inGuild = false;
-  let joinedNow = false;
-  if (env.DISCORD_BOT_TOKEN) {
-    const joinRes = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${user.id}`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ access_token: tokenData.access_token }),
-    });
-    if (joinRes.status === 201) {
-      inGuild = true;
-      joinedNow = true;
-    } else if (joinRes.status === 204) {
-      inGuild = true;
-    } else {
-      // Fallback check if user is already in the guild
-      const checkRes = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${user.id}`, {
-        headers: { authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
-      });
-      if (checkRes.ok) inGuild = true;
-    }
-  }
-
-  if (!inGuild) {
-    return htmlPage(
-      "Entre no servidor do Discord do NeoFoot",
-      "Para jogar nas Salas Oficiais é obrigatório fazer parte do servidor oficial do NeoFoot no Discord. Entre pelo botão abaixo e depois clique em Entrar com Discord novamente no jogo.",
-      false,
-      playUrl,
-      { label: "Entrar no Discord do NeoFoot", href: NEOFOOT_DISCORD_INVITE },
-    );
-  }
-
-  // 4. Complete session in OfficialHub so the game picks up the login automatically via poll
+  // 3. Complete session in OfficialHub so the game picks up the login automatically via poll
   await officialStub(env).fetch("https://official/auth/discord/complete", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ state, discord_id: user.id, handle, avatar_url }),
   });
 
-  const msg = joinedNow
-    ? `Bem-vindo, ${handle}! Você entrou automaticamente no servidor oficial do NeoFoot no Discord e sua conta já foi conectada no jogo. Pode fechar esta aba.`
-    : `Tudo certo, ${handle}! Sua conta do Discord já foi conectada no jogo. Pode fechar esta aba e voltar para o NeoFoot.`;
+  const msg = `Tudo certo, ${handle}! Sua conta do Discord já foi conectada no jogo. Pode fechar esta aba e voltar para o NeoFoot.`;
 
   return htmlPage("Conta conectada com sucesso!", msg, true, playUrl, {
-    label: "Abrir Discord do NeoFoot",
+    label: "Conhecer o Discord do NeoFoot",
     href: NEOFOOT_DISCORD_INVITE,
   });
 }
@@ -296,10 +240,16 @@ export default {
     }
     const parts = url.pathname.split("/").filter(Boolean);
 
-    // Official Accounts Auth (/auth/*) - Discord only with automatic server join (`identify guilds.join`)
+    // Official Accounts Auth (/auth/*): email and password, or Discord
     if (parts[0] === "auth") {
-      if (parts[1] === "email" && request.method === "POST") {
-        return json({ error: "O acesso às Salas Oficiais é exclusivo via Discord." }, 410);
+      if (parts[1] === "email" && parts.length === 3 && EMAIL_ACTIONS.includes(parts[2]) && request.method === "POST") {
+        const body = await request.text();
+        if (body.length > 2048) return json({ error: "email" }, 413);
+        return officialStub(env).fetch(`https://official/auth/email/${parts[2]}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-player-ip": request.headers.get("cf-connecting-ip") ?? "" },
+          body,
+        });
       }
       if (parts[1] === "discord" && parts.length === 2 && request.method === "GET") {
         if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET || !env.DISCORD_REDIRECT_URI) {
@@ -318,7 +268,7 @@ export default {
         redirect.searchParams.set("client_id", env.DISCORD_CLIENT_ID);
         redirect.searchParams.set("redirect_uri", env.DISCORD_REDIRECT_URI);
         redirect.searchParams.set("response_type", "code");
-        redirect.searchParams.set("scope", "identify guilds.join");
+        redirect.searchParams.set("scope", "identify");
         redirect.searchParams.set("state", state);
         return Response.redirect(redirect.toString(), 302);
       }
@@ -1002,15 +952,7 @@ export class Lobby {
   }
 }
 
-interface AccountRecord {
-  id: string;
-  email: string;
-  password_hash: string;
-  handle: string;
-  avatar_url?: string;
-  provider: "email" | "discord";
-  created_at: number;
-}
+type AccountRecord = EmailAccount;
 
 interface OfficialRoomMemberDetail {
   handle: string;
@@ -1171,47 +1113,14 @@ export class OfficialHub {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // POST /auth/email (register or login)
-    if (path === "/auth/email" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      const email = clean(body.email, 80).trim().toLowerCase();
-      const password = String(body.password ?? "");
-      const handle = clean(body.handle, 24).trim();
-      const register = Boolean(body.register);
-      if (!email.includes("@") || password.length < 6) {
-        return json({ error: "E-mail inválido ou senha muito curta (mínimo 6 caracteres)." }, 400);
-      }
-      const accounts = await this.accounts();
-      const existing = Object.values(accounts).find((a) => a.email === email);
-      let account: AccountRecord;
-      if (register) {
-        if (existing) return json({ error: "Este e-mail já está cadastrado." }, 409);
-        const id = `email:${randomHex(8)}`;
-        const salt = randomHex(8);
-        account = {
-          id,
-          email,
-          password_hash: await hashPassword(password, salt),
-          handle: handle || email.split("@")[0].slice(0, 24),
-          provider: "email",
-          created_at: Math.floor(Date.now() / 1000),
-        };
-        accounts[id] = account;
-        await this.state.storage.put("accounts", accounts);
-      } else {
-        if (!existing || !(await verifyPassword(password, existing.password_hash))) {
-          return json({ error: "E-mail ou senha incorretos." }, 401);
-        }
-        account = existing;
-      }
-      const token = randomHex(24);
-      const sessions = await this.sessions();
-      sessions[token] = account.id;
-      await this.state.storage.put("sessions", sessions);
-      return json({ account_id: account.id, handle: account.handle, provider: account.provider, token });
+    // POST /auth/email/<action>
+    if (path.startsWith("/auth/email/") && request.method === "POST") {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const action = path.slice("/auth/email/".length);
+      return new EmailAuth(this.state.storage, this.env).handle(action, body ?? {}, request.headers.get("x-player-ip") ?? "");
     }
 
-    // POST /auth/discord/complete (internal: called after Discord OAuth2 + guilds.join)
+    // POST /auth/discord/complete (internal: called after Discord OAuth2)
     if (path === "/auth/discord/complete" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { state?: string; discord_id?: string; handle?: string; avatar_url?: string };
       const state = clean(body.state, 64);

@@ -9,6 +9,7 @@
 
 import { createOfficialRoomState, handleOfficialEvent, type KernelSummary, type OutFrame, type StandingRow } from "./official-wasm";
 import { EMAIL_ACTIONS, EmailAuth, type EmailAccount, type EmailEnv } from "./email-auth";
+import { roomBrief, weekSpecial } from "./weeks";
 
 export interface Env extends EmailEnv {
   ROOMS: DurableObjectNamespace;
@@ -326,10 +327,12 @@ export default {
     const weekly = currentWeeklyLeague();
     await officialStub(env).fetch("https://official/rotate", { method: "POST" });
     const playUrl = env.WEB_PLAY_URL || "https://play.neofoot.app";
+    const special = weekSpecial(weekly.week_id, "daily");
     await postDiscordWebhook(
       env,
       `Nova Liga Oficial da Semana: ${weekly.name}`,
       `A **${weekly.name}** (${weekly.week_id}) começou nas Salas Oficiais do NeoFoot!\n\n` +
+        (special ? `**${special.announcement.title}**\n${special.announcement.text}\n\n` : "") +
         `- **Liga Semanal (segunda a domingo):** rodadas das 10h às 23h, com a agenda ajustada para a liga terminar no domingo\n` +
         `- **Salas Relâmpago (1 noite):** rodadas a cada 3 minutos\n` +
         `- Até 20 técnicos por sala e modo Criar Próprio Time disponível\n\n` +
@@ -722,7 +725,13 @@ export class Room {
           const nextDeadline = settings.format === "daily" ? null : Math.floor(Date.now() / 1000) + 180;
           const res = handleOfficialEvent(
             state,
-            { kind: "PeerMessage", peer: me.peer, next_deadline_unix: nextDeadline, account: me.account ?? null },
+            {
+              kind: "PeerMessage",
+              peer: me.peer,
+              next_deadline_unix: nextDeadline,
+              account: me.account ?? null,
+              starting_cash: weekSpecial(settings.week_id, settings.format)?.starting_cash ?? null,
+            },
             bytes,
           );
           this.saveOfficialStateToSql(res.state);
@@ -1363,6 +1372,7 @@ export class OfficialHub {
         league_name: room.league_name,
         members,
         podium,
+        brief: roomBrief(room),
         standings: (await this.state.storage.get<StandingRow[][]>(`standings:${code}`)) ?? [],
       });
     }

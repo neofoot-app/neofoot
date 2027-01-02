@@ -104,6 +104,22 @@ pub enum KernelEvent {
     Schedule { week: Week },
 }
 
+/// What the relay knows about the sender of a message, and not the message itself.
+#[derive(Clone, Debug, Default)]
+pub struct Sender {
+    /// The account the relay checked. What his hello says he is counts for nothing: anyone can
+    /// write another player's id there.
+    pub account: Option<String>,
+    /// The cash of the club he takes, in a week that gives one (`server/relay/src/weeks.ts`).
+    pub starting_cash: Option<i64>,
+}
+
+impl From<Option<String>> for Sender {
+    fn from(account: Option<String>) -> Self {
+        Sender { account, starting_cash: None }
+    }
+}
+
 /// Now and the end of the league's week (unix seconds).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Week {
@@ -278,9 +294,9 @@ pub fn create_official_room_state(datapack_zip: &[u8], req: &CreateRoomRequest) 
 /// returning the updated compressed state, all binary protocol frames to send back to peers,
 /// and a lightweight summary for Cloudflare Lobby / OfficialHub / Discord.
 ///
-/// `account` is the one the relay checked for the message's sender. What his hello says he is
-/// counts for nothing: anyone can write another player's id there.
-pub fn handle_event(state_bytes: &[u8], event: KernelEvent, account: Option<String>) -> Result<KernelResponse, String> {
+/// `sender` is who the relay says sent the message.
+pub fn handle_event(state_bytes: &[u8], event: KernelEvent, sender: impl Into<Sender>) -> Result<KernelResponse, String> {
+    let Sender { account, starting_cash } = sender.into();
     let persisted: PersistedOfficialRoom = wire_decode(state_bytes)?;
     let (meta, mut world): (SaveMeta, World) =
         decode_save(persisted.save_bytes.as_slice()).map_err(|e| format!("decode_save: {e:?}"))?;
@@ -297,6 +313,11 @@ pub fn handle_event(state_bytes: &[u8], event: KernelEvent, account: Option<Stri
     if host.room.rules.is_scheduled_daily() {
         // rooms opened before the league was renamed
         host.room.name = host.room.name.replace(" Diária", " Semanal");
+    }
+    // nobody loses his club for being away: rooms opened while it was so still have the limit
+    host.room.rules.afk_evict_rounds = 0;
+    for m in &mut host.room.members {
+        m.afk_streak = 0;
     }
     let mut next_frame_num = persisted.next_frame_num.max(1);
     let mut out_msgs: Vec<Out> = Vec::new();
@@ -327,7 +348,7 @@ pub fn handle_event(state_bytes: &[u8], event: KernelEvent, account: Option<Stri
                 out_msgs.extend(outs);
 
                 if let Some(ev) = host_event {
-                    handle_host_event(&mut world, &mut host, ev, seed, &mut out_msgs);
+                    handle_host_event(&mut world, &mut host, ev, seed, starting_cash, &mut out_msgs);
                 }
 
                 // Lightning plays as soon as everyone online is ready; the weekly league only on
@@ -352,7 +373,7 @@ pub fn handle_event(state_bytes: &[u8], event: KernelEvent, account: Option<Stri
                 let closing = week.is_some_and(|w| w.now >= w.end);
                 if closing {
                     // the week is over: the rounds left are played one after the other, and the
-                    // assistant picks for who is away without counting it as AFK
+                    // assistant picks for who is away
                     for m in &mut host.room.members {
                         m.ready = m.coach.is_some();
                     }
@@ -496,8 +517,6 @@ fn schedule(world: &World, host: &mut Host, week: Week) -> Vec<Out> {
         if let RoomFormat::DailyLeague { rounds_per_day, .. } = &mut host.room.rules.format {
             *rounds_per_day = next.per_day;
         }
-        // AFK is a whole day of rounds, however many the day has
-        host.room.rules.afk_evict_rounds = next.per_day.max(5);
         next.at
     };
     host.set_phase(Phase::Planning { deadline_unix: Some(at) })
@@ -508,6 +527,7 @@ fn handle_host_event(
     host: &mut Host,
     event: HostEvent,
     seed: i64,
+    starting_cash: Option<i64>,
     out_msgs: &mut Vec<Out>,
 ) {
     if let HostEvent::TakeClub { key, club, coach_name, nationality, custom_club } = event {
@@ -524,7 +544,7 @@ fn handle_host_event(
         {
             let mut sim = Sim { world, runtime: &mut runtime, hooks: &mut systems, human: None };
             if sim.world.game.season <= 1 {
-                let cash = sim.starting_cash(club);
+                let cash = starting_cash.unwrap_or_else(|| sim.starting_cash(club));
                 sim.world.club_mut(club).cash = cash;
             }
             sim.hire_new_human_coach(club, &coach_name, nationality);
@@ -566,7 +586,7 @@ fn run_round_on_host(
 }
 
 /// Not in the original, where the board sacks a human coach too: in an official room he would
-/// have no club, and no podium, until the week ends. Only being AFK takes his club.
+/// have no club, and no podium, until the week ends.
 fn keep_human_coaches(world: &mut World) {
     /// Far enough from the 10 that costs the job for one bad day not to reach it.
     const SAFE: i32 = 40;
@@ -853,6 +873,8 @@ struct WasmEventHeader {
     week: Option<Week>,
     #[serde(default)]
     account: Option<String>,
+    #[serde(default)]
+    starting_cash: Option<i64>,
 }
 
 /// Processes a `WasmEventHeader` (JSON) + optional raw binary `frame` against a persisted room state.
@@ -899,7 +921,7 @@ pub unsafe extern "C" fn wasm_handle_event(
             return 1;
         }
     };
-    match handle_event(state, event, hdr.account).and_then(|resp| encode_kernel_response_bin(&resp)) {
+    match handle_event(state, event, Sender { account: hdr.account, starting_cash: hdr.starting_cash }).and_then(|resp| encode_kernel_response_bin(&resp)) {
         Ok(bin) => {
             store_result(bin);
             0
@@ -1058,6 +1080,21 @@ mod tests {
         )
         .expect("handle take club");
         assert_eq!(res2.summary.coaches, 1);
+
+        // the cash is the division's, or what the week gives
+        let again = wire_frames(&take, 2).pop().unwrap();
+        let rich = handle_event(
+            &res1.state,
+            KernelEvent::PeerMessage { peer: 2, frame: again, seed: 101, next_deadline_unix: Some(1_800_010_800) },
+            Sender { account: Some("discord:1".into()), starting_cash: Some(100_000_000) },
+        )
+        .expect("take club in a week with money");
+        let cash = |state: &[u8]| {
+            let room: PersistedOfficialRoom = wire_decode(state).unwrap();
+            let (_, w): (SaveMeta, World) = decode_save(room.save_bytes.as_slice()).unwrap();
+            w.game.human_clubs.iter().map(|&c| w.club(c).cash).collect::<Vec<_>>()
+        };
+        assert_eq!((cash(&res2.state), cash(&rich.state)), (vec![15_000_000], vec![100_000_000]));
 
         // 3. The hour comes with no team set: the assistant plays it and nobody is AFK
         let assisted = handle_official_event(&res2.state, KernelEvent::RoundAlarm { week: None, seed: 7, next_deadline_unix: Some(1_800_021_600) }).expect("empty hour");

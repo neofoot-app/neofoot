@@ -27,6 +27,8 @@ pub struct RoomPanelState {
     pub dismissed: bool,
     /// The player closed the final podium dialog (can reopen via play button).
     pub podium_dismissed: bool,
+    /// What the server says about the room.
+    pub brief: super::brief::BriefState,
     /// Custom club studio state ("Criar seu próprio time ao entrar na sala").
     pub custom_name: String,
     pub custom_short: String,
@@ -49,6 +51,7 @@ impl Default for RoomPanelState {
             picked: None,
             dismissed: false,
             podium_dismissed: false,
+            brief: Default::default(),
             custom_name: String::new(),
             custom_short: String::new(),
             custom_stadium: String::new(),
@@ -232,7 +235,9 @@ pub fn panel(s: &mut CareerScreen, ctx: &egui::Context, t: &Translator, files: &
     }
     offers(s, ctx, t, files);
     counter_offers(s, ctx, t, files);
-    if s.online.as_ref().is_some_and(|o| !o.is_host() && o.closed.is_none() && o.room().is_some() && !o.phase().is_finished())
+    super::brief::window(s, ctx, t);
+    if !s.room_state.brief.first()
+        && s.online.as_ref().is_some_and(|o| !o.is_host() && o.closed.is_none() && o.room().is_some() && !o.phase().is_finished())
         && s.career.human_club().is_none()
         && !s.room_state.dismissed
     {
@@ -383,6 +388,14 @@ fn status(s: &mut CareerScreen, ui: &mut egui::Ui, t: &Translator) {
             small_badge(ui, &t.text("online-lineup-count", Some(&args([("ready", set.to_string()), ("total", total.to_string())]))), color);
             if let Some(d) = deadline_unix {
                 small_badge(ui, &t.text("online-next-round", Some(&args([("time", format_countdown(d))]))), theme::ACCENT);
+            }
+            if s.room_state.brief.ready() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let text = RichText::new(t.text("online-brief-open", None)).font(theme::bold(11.5)).color(theme::ACCENT);
+                    if ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        s.room_state.brief.open();
+                    }
+                });
             }
         });
         if s.career.human_club().is_some() {
@@ -1020,7 +1033,8 @@ fn dev_actions(s: &mut CareerScreen) {
     if !done[0] && std::env::var_os("BF_ONLINE_TAKE").is_some() && online.me().is_some_and(|m| m.coach.is_none()) && !online.is_host() {
         done[0] = true;
         let near = host_club.map(|c| world.club(c));
-        let free = world.game.clubs.iter().copied().find(|&c| !world.club(c).human && near.is_none_or(|n| world.club(c).division == n.division && world.club(c).country == n.country));
+        let pool = neofoot_online::rules::eligible_clubs(world, &room.rules);
+        let free = pool.into_iter().find(|&c| near.is_none_or(|n| world.club(c).division == n.division && world.club(c).country == n.country));
         if let Some(c) = free {
             online.take_club(Some(c), &online.identity.name.clone(), world.club(c).country, None);
         }

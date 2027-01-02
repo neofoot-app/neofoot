@@ -1353,7 +1353,7 @@ human-coaches-name-missing = Digite um nome para o técnico.
 human-coaches-hired = Técnico { $name } contratado com sucesso!
 
 # Opening and Support
-opening-support = Suporte
+opening-support = Suporte e comunidade
 opening-support-detail = Discord, relatos de bugs e sugestões
 
 

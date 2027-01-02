@@ -9,6 +9,8 @@ use eframe::egui;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::screens::brief::RoomBrief;
+
 /// The relay's address: `BF_RELAY` when the app runs, or `BF_RELAY_URL` when it was built.
 pub fn relay_url() -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -295,6 +297,17 @@ pub fn list_rooms(ctx: &egui::Context) -> Option<Pending<Vec<Listing>>> {
 pub fn official_catalog(ctx: &egui::Context) -> Option<Pending<OfficialCatalog>> {
     let relay = relay_url()?;
     Some(fetch_json(ctx, ehttp::Request::get(format!("{relay}/official/catalog")), |c: OfficialCatalog| c))
+}
+
+/// What an official room is about (`GET /official/room/<code>`); none from a server without it.
+pub fn room_brief(ctx: &egui::Context, code: &str) -> Option<Pending<Option<RoomBrief>>> {
+    #[derive(Deserialize)]
+    struct Reply {
+        #[serde(default)]
+        brief: Option<RoomBrief>,
+    }
+    let relay = relay_url()?;
+    Some(fetch_json(ctx, ehttp::Request::get(format!("{relay}/official/room/{code}")), |r: Reply| r.brief))
 }
 
 /// Official global leaderboard (`GET /official/ranking`).

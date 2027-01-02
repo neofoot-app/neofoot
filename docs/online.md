@@ -52,9 +52,11 @@ O anfitrião roda a rodada na tela dele e manda um `RoundFrame` por minuto: a `L
 Nas salas com horários fixos (`RoomRules::is_scheduled_daily`), Pronto quer dizer "time escalado, na fila":
 
 - A rodada só roda no horário (`RoundAlarm` do servidor), nunca antes, mesmo com todos prontos (`RoomState::advances_when_ready`).
-- Com pelo menos um técnico na sala, a rodada sempre roda no horário, e quem não escalou joga com o assistente. Horário em que ninguém escalou não conta AFK para ninguém (`Host::record_round_readiness`). Sala sem técnico espera o primeiro chegar.
+- Com pelo menos um técnico na sala, a rodada sempre roda no horário, e quem não escalou joga com o assistente. Ninguém perde o clube por ficar fora: as salas oficiais não têm limite de AFK. Sala sem técnico espera o primeiro chegar.
 - A agenda (`crates/online/src/schedule.rs`) é refeita a cada horário: conta as rodadas que faltam, com as fases da copa ainda não sorteadas, e escolhe o maior intervalo entre 10h e 23h que termina a temporada até domingo. Sala que começa no meio da semana só tem os horários mais próximos. Se a semana acabar com rodadas faltando, o servidor joga o resto em seguida e fecha o pódio; liga que ninguém jogou fecha sem pódio.
 - Quem escala e fecha o jogo continua na fila (`Host::left` mantém o `ready`).
+
+O texto que o técnico lê ao entrar (regras, campeonato e o anúncio da semana) vem pronto do servidor, no `brief` de `GET /official/room/<código>`; o jogo só desenha (`screens/brief.rs`) e mostra cada `id` uma vez. O que muda numa semana só, como o caixa inicial, fica em `server/relay/src/weeks.ts`, pelo `week_id`: basta publicar o relay.
 
 O save dessas salas mora no servidor (SQLite do Durable Object). Quem entra de outro aparelho com a mesma conta recebe a carreira inteira e o clube de volta.
 

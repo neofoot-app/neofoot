@@ -228,14 +228,10 @@ impl Host {
 
     /// Tracks AFK streaks when a timed or forced round advances. Coaches who missed
     /// `rules.afk_evict_rounds` consecutive rounds are freed from their club (club returns to AI).
-    /// An hour of a league with fixed hours that no coach set a team for counts for nobody: the
-    /// assistant plays it, and a quiet room does not lose its coaches.
+    /// The official rooms have no limit: the assistant plays for who is away, and he keeps his club.
     /// Returns evicted `(key, member_name, club_id)` tuples plus outgoing messages.
     pub fn record_round_readiness(&mut self, world: &mut World) -> (Vec<(PlayerKey, String, ClubId)>, Vec<Out>) {
         self.room.round_number += 1;
-        if self.room.rules.is_scheduled_daily() && self.room.ready_count() == 0 {
-            return Default::default();
-        }
         let limit = self.room.rules.afk_evict_rounds;
         let mut evicted = Vec::new();
         let mut outs = Vec::new();
@@ -960,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn official_room_requires_account_and_evicts_afk_coach() {
+    fn official_room_requires_account_and_a_limit_evicts_afk_coach() {
         use neofoot_model::saved::Coach;
         let mut hw = world();
         hw.clubs[1].human = true;
@@ -968,7 +964,9 @@ mod tests {
         hw.game.human_coaches.push(CoachId(0));
         hw.game.human_clubs.push(ClubId(1));
 
-        let rules = RoomRules::official_lightning(29, 1, "2027-W01-BRA".into());
+        let mut rules = RoomRules::official_lightning(29, 1, "2027-W01-BRA".into());
+        assert_eq!(rules.afk_evict_rounds, 0, "nobody loses his club in an official room");
+        rules.afk_evict_rounds = 3;
         let mut host = Host::new_with_rules(&hw, "c1".into(), "Liga Oficial".into(), "server".into(), "Servidor".into(), None, "1.0".into(), rules);
         assert!(host.room.phase.is_lobby());
 

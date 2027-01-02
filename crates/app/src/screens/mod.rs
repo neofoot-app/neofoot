@@ -66,6 +66,7 @@ pub mod stadium;
 pub mod start;
 pub mod support;
 pub mod account;
+pub mod brief;
 pub mod news;
 pub mod profile;
 pub mod ranking;

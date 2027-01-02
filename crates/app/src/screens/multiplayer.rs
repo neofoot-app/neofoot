@@ -571,7 +571,7 @@ impl MultiplayerScreen {
                 glyphs::CALENDAR,
                 &t.text("online-hub-daily-title", None),
                 &t.text("online-hub-daily-desc", None),
-                &[("RODADAS", "10h às 23h"), ("CICLO", "Seg a Dom"), ("AFK", "1 dia")],
+                &[("RODADAS", "10h às 23h"), ("CICLO", "Seg a Dom"), ("SE FALTAR", "Assistente")],
                 &catalog.daily_rooms,
                 authed,
                 can_join,
@@ -590,7 +590,7 @@ impl MultiplayerScreen {
                 glyphs::STAR,
                 &t.text("online-hub-lightning-title", None),
                 &t.text("online-hub-lightning-desc", None),
-                &[("RODADA", "Timer 3 min"), ("INTERVALO", "30s ao vivo"), ("AFK", "3 rodadas")],
+                &[("RODADA", "Timer 3 min"), ("INTERVALO", "30s ao vivo"), ("SE FALTAR", "Assistente")],
                 &catalog.lightning_rooms,
                 authed,
                 can_join,
@@ -1323,13 +1323,13 @@ pub(super) fn official_rules_guide(ui: &mut egui::Ui) {
                     guide_item(
                         ui,
                         "Liga Semanal (Segunda a Domingo)",
-                        "Toda segunda 00h (BRT) começa uma nova liga destaque. As rodadas são das 10h às 23h (BRT), e a agenda se ajusta ao tamanho do campeonato para ele terminar no domingo. Você escala quando puder e pode fechar o jogo: seu time entra na fila e a rodada roda sozinha no horário. Se você faltar, o assistente técnico escala por você. Quem passa um dia inteiro de rodadas sem escalar perde o clube.",
+                        "Toda segunda 00h (BRT) começa uma nova liga destaque. As rodadas são das 10h às 23h (BRT), e a agenda se ajusta ao tamanho do campeonato para ele terminar no domingo. Você escala quando puder e pode fechar o jogo: seu time entra na fila e a rodada roda sozinha no horário. Se você faltar, o assistente técnico escala por você, e o clube continua seu.",
                     );
                     ui.add_space(6.0);
                     guide_item(
                         ui,
                         "Sala Relâmpago (1 noite)",
-                        "Timer de 3 minutos por rodada com 30s de substituições ao vivo. Fecha a temporada inteira na mesma sessão. Não aceita entrada após o início e libera o clube após 3 rodadas AFK.",
+                        "Timer de 3 minutos por rodada com 30s de substituições ao vivo. Fecha a temporada inteira na mesma sessão. Não aceita entrada após o início. Se você faltar, o assistente técnico escala por você.",
                     );
                     ui.add_space(6.0);
                     guide_item(

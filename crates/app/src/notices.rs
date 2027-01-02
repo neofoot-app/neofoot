@@ -253,6 +253,21 @@ pub fn push(notice: Notice) {
     }
 }
 
+/// Whether the player already saw what has this id.
+pub fn was_seen(id: &str) -> bool {
+    with(|c| c.seen.get_or_insert_with(load_seen).contains(id))
+}
+
+/// Remembers that the player saw what has this id.
+pub fn remember(id: &str) {
+    with(|c| {
+        let seen = c.seen.get_or_insert_with(load_seen);
+        if seen.insert(id.to_owned()) {
+            save_seen(seen);
+        }
+    });
+}
+
 /// The project's announcements of today, the ones already closed too.
 pub fn news() -> Vec<Notice> {
     with(|c| c.news.clone())

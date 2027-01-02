@@ -176,7 +176,7 @@ impl RoomRules {
             },
             allow_mid_season_join: true,
             mid_season_cutoff_pct: 70,
-            afk_evict_rounds: 5,
+            afk_evict_rounds: 0,
             official: true,
             offer_ttl_seconds: 0,
             market_fee_band: (0.65, 1.65),
@@ -186,7 +186,7 @@ impl RoomRules {
     }
 
     /// Official Lightning Room preset: 180s turn timer, 30s half-time, 1 season LeagueOnly,
-    /// finishes in a single evening session, no mid-season joins, AFK eviction after 3 rounds.
+    /// finishes in a single evening session, no mid-season joins.
     pub fn official_lightning(country: i32, division: i32, league_id: String) -> Self {
         RoomRules {
             format: RoomFormat::Lightning {
@@ -204,7 +204,7 @@ impl RoomRules {
             },
             allow_mid_season_join: false,
             mid_season_cutoff_pct: 0,
-            afk_evict_rounds: 3,
+            afk_evict_rounds: 0,
             official: true,
             offer_ttl_seconds: 60,
             market_fee_band: (0.65, 1.65),

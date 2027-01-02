@@ -308,3 +308,7 @@ ranking-seasons = { $count ->
     [one] { $count } temporada
    *[other] { $count } temporadas
 }
+
+# What an official room is about, over the career; the text itself comes from the server
+online-brief-open = Regras
+online-brief-done = Entendi
